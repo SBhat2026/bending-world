@@ -42,6 +42,7 @@
         if (o.heat && e.flammable) this.heat(e, o.heat * k);
       });
       if (!o.noEnemies && g.enemies) g.enemies.blast(c, r, dmg, power, o);
+      if (g.grass && power > 2) g.grass.push(c.x, c.z, r * 1.6 + 1, Math.min(1.4, power / 9));
     }
 
     // ---------- fire ----------

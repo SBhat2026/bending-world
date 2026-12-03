@@ -1,4 +1,4 @@
-// Webcam → MediaPipe hand + upper-body pose → GESTURE.Engine.
+// Webcam → MediaPipe hands + upper-body pose + face (iris/head pose) → GESTURE.Engine.
 // Everything runs on this machine; no frame ever leaves the browser.
 // Loaded as an ES module so it can import the MediaPipe bundle; it publishes
 // GESTURE.Tracker for the classic scripts and fires 'gesture-tracker-ready'.
@@ -7,6 +7,7 @@ const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const MODELS = {
   hand: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
   pose: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+  face: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
 };
 
 const G = window.GESTURE = window.GESTURE || {};
@@ -21,7 +22,7 @@ class Tracker {
   constructor(engine) {
     this.engine = engine;
     this.video = null; this.stream = null;
-    this.hand = null; this.pose = null;
+    this.hand = null; this.pose = null; this.face = null;
     this.running = false; this.lastTs = 0; this.procMs = 0;
     this.status = 'idle';    // idle | loading | running | error
     this.error = null;
@@ -44,8 +45,8 @@ class Tracker {
   }
 
   async _models() {
-    if (this.hand && this.pose) return;
-    const { FilesetResolver, HandLandmarker, PoseLandmarker } = await loadMP();
+    if (this.hand && this.pose && this.face) return;
+    const { FilesetResolver, HandLandmarker, PoseLandmarker, FaceLandmarker } = await loadMP();
     const fileset = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
     const make = async (delegate) => {
       this.hand = await HandLandmarker.createFromOptions(fileset, {
@@ -57,6 +58,13 @@ class Tracker {
         baseOptions: { modelAssetPath: MODELS.pose, delegate },
         runningMode: 'VIDEO', numPoses: 1,
         minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+      });
+      // face: iris landmarks (gaze), blendshapes (eyeLook*), head pose matrix
+      this.face = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: MODELS.face, delegate },
+        runningMode: 'VIDEO', numFaces: 1,
+        outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
+        minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
       });
     };
     try { await make('GPU'); this.delegate = 'GPU'; }
@@ -138,21 +146,31 @@ class Tracker {
       if (ts <= this.lastTs) ts = this.lastTs + 1;
       this.lastTs = ts;
       const t0 = performance.now();
-      let hands = null, pose = null;
+      let hands = null, pose = null, face = null;
       try {
         hands = this.hand.detectForVideo(v, ts);
-        // Pose is the cheaper, slower-moving signal: when the frame budget is
-        // tight (game + tracker sharing the GPU), run it every other frame.
-        if (this.procMs < 22 || (this._frameN & 1) === 0) {
+        // Face drives aiming + movement: every frame. Pose (shoulders: hand
+        // side + reference frame) moves slowly: every 2nd–3rd frame.
+        face = this.face.detectForVideo(v, ts);
+        const every = this.procMs < 24 ? 2 : 3;
+        if (this._frameN % every === 0 || !this._lastPose) {
           pose = this.pose.detectForVideo(v, ts);
           this._lastPose = pose && pose.landmarks && pose.landmarks[0] ? pose.landmarks[0] : null;
         }
       } catch (e) { console.warn('[gesture] detect failed', e); }
+      let faceRaw = null;
+      if (face && face.faceLandmarks && face.faceLandmarks[0]) {
+        const bs = {};
+        const cats = face.faceBlendshapes && face.faceBlendshapes[0] ? face.faceBlendshapes[0].categories : [];
+        for (const c of cats) if (/^eye/.test(c.categoryName)) bs[c.categoryName] = c.score;
+        const m = face.facialTransformationMatrixes && face.facialTransformationMatrixes[0];
+        faceRaw = { lm: face.faceLandmarks[0], bs, mat: m ? Array.from(m.data) : null };
+      }
       this._frameN++;
       if (this._frameN % 15 === 0) this._measureLight(v);
       this.procMs += ((performance.now() - t0) - this.procMs) * 0.1;
-      const raw = { t: ts, W: v.videoWidth, H: v.videoHeight, hands: [], pose: this._lastPose || null };
-      this.raw = { hands: hands && hands.landmarks ? hands.landmarks.length : 0, pose: !!this._lastPose,
+      const raw = { t: ts, W: v.videoWidth, H: v.videoHeight, hands: [], pose: this._lastPose || null, face: faceRaw };
+      this.raw = { hands: hands && hands.landmarks ? hands.landmarks.length : 0, pose: !!this._lastPose, face: !!faceRaw,
         handScores: hands && hands.handedness ? hands.handedness.map(h => +(h[0] && h[0].score || 0).toFixed(2)) : [],
         ms: +(performance.now() - t0).toFixed(1) };
       if (hands && hands.landmarks) {

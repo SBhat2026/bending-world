@@ -33,6 +33,7 @@
     { name: 'idle fists (no move)', want: null, n: 40, run: (s, i) => { s.R = open({ pose: 'fist' }); s.L = open({ pose: 'fist', x: -0.2 }); } },
   ];
 
+  window.GAME._gestureCases = CASES;
   window.GAME.gestureTests = function (only) {
     const g = GAME.game, G = GESTURE;
     const wasActive = g.active, wasPaused = g.paused;

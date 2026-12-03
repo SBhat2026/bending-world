@@ -38,10 +38,47 @@
   #hurt{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(200,20,20,.85));opacity:0;z-index:20}
   #stats{position:fixed;left:14px;bottom:10px;z-index:30;font:12px ui-monospace,monospace;color:#f4efe6;text-shadow:0 1px 3px #000;opacity:.85}
   #walk{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);z-index:30;font-weight:800;text-shadow:0 2px 6px #000}
-  #look{position:fixed;left:50%;bottom:96px;margin-left:-34px;width:68px;height:68px;border-radius:50%;border:3px solid rgba(255,122,217,.8);z-index:30;opacity:0;transition:opacity .15s;display:grid;place-items:center}
-  #look.on{opacity:1}
-  #look::before{content:"🤙";position:absolute;top:-26px;font-size:18px}
-  #lookDot{width:16px;height:16px;border-radius:50%;background:#ff7ad9;box-shadow:0 0 10px #ff7ad9}
+  #look{position:fixed;left:50%;bottom:64px;margin-left:-36px;width:72px;height:72px;border-radius:50%;border:2px solid rgba(255,255,255,.55);z-index:30;opacity:0;transition:opacity .3s;background:rgba(20,30,40,.18)}
+  #look.on{opacity:.9}
+  #look i{position:absolute;left:50%;top:50%;width:var(--dz,22px);height:var(--dz,22px);transform:translate(-50%,-50%);border:1.5px dashed rgba(255,255,255,.6);border-radius:50%}
+  #lookDot{position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#fff;box-shadow:0 0 8px #fff}
+  #lookDot.turn{background:#ffd36a;box-shadow:0 0 12px #ffb347}
+  #leanBar{position:absolute;left:84px;top:4px;width:8px;height:64px;border-radius:4px;background:rgba(20,30,40,.35);overflow:hidden}
+  #leanBar b{position:absolute;left:0;right:0;bottom:50%;height:0;background:#8fe3a0}
+  #leanBar b.back{bottom:auto;top:50%;background:#ffb39a}
+  #reticle.lock::before{border-color:#ffe08a;inset:4px}
+  /* ---- training ---- */
+  .trn{position:fixed;inset:0;z-index:80;background:radial-gradient(ellipse at 50% 40%,#203a52,#0d1620 75%);color:#f3f6fa;font:16px/1.5 system-ui,-apple-system,sans-serif}
+  .trn-top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;padding:12px 18px}
+  .trn-secs{display:flex;gap:6px}.trn-secs span{padding:4px 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#9fb3c8;font-size:13px;font-weight:700}
+  .trn-secs span.cur{background:#ffd36a;color:#2a2006}.trn-secs span.done{background:rgba(143,227,160,.25);color:#cfeedd}
+  .trn button{font:inherit;font-weight:700;font-size:13px;color:#e8f0f8;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:9px;padding:6px 12px;cursor:pointer;margin-left:6px}
+  .trn button.pri{background:#ffd36a;color:#2a2006;border-color:#ffe6a0;font-size:16px;padding:10px 22px}
+  .trn-mid{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:min(760px,86vw);text-align:center}
+  .trn-kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#9fb3c8;font-weight:800}
+  .trn-title{margin:4px 0 8px;font-size:40px;line-height:1.1}
+  .trn-text{font-size:18px;color:#d6e2ee;min-height:54px}
+  .trn-dim{color:#9fb3c8;font-size:.9em}
+  .trn-big{margin:16px 0 10px;font-size:30px;font-weight:800;min-height:40px}
+  .trn-go{color:#8fe3a0;font-size:44px}
+  .trn-bar{height:8px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden;margin:10px auto;width:60%}
+  .trn-bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,#8fe3a0,#ffd36a);transition:width .1s}
+  .trn-live{min-height:26px;font-size:15px}.trn .good{color:#8fe3a0;font-weight:700}.trn .bad{color:#ffb39a;font-weight:700}
+  .trn-actions{margin-top:16px}
+  .trn-dot{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:#fff;box-shadow:0 0 0 8px rgba(255,255,255,.15),0 0 24px #fff;display:none;transition:left .35s ease,top .35s ease;z-index:2}
+  .trn-dot.go{background:#ffd36a;box-shadow:0 0 0 5px rgba(255,211,106,.3),0 0 20px #ffd36a;width:16px;height:16px;margin:-8px 0 0 -8px}
+  .trn-gaze{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid #8fe3a0;display:none;pointer-events:none}
+  .trn-cam{position:absolute;left:14px;bottom:14px;width:320px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.2);background:#000}
+  .trn-cam canvas{display:block;width:100%;height:auto}
+  .trn-info{position:absolute;left:8px;bottom:4px;font:11px ui-monospace,monospace;color:#cfe;text-shadow:0 1px 2px #000}
+  .trn-rep{font-size:15px;font-weight:400;text-align:left;max-height:52vh;overflow:auto}
+  .trn-rep table{width:100%;border-collapse:collapse;margin:8px 0}.trn-rep td,.trn-rep th{padding:3px 8px;border-bottom:1px solid rgba(255,255,255,.08);font-size:13.5px}
+  .trn-rep tr.weak td{color:#ffb39a}
+  .trn-cols{display:flex;gap:18px}.trn-cols table{flex:1}
+  .trn.reporting .trn-bar,.trn.reporting .trn-cam{display:none}
+  .trn.reporting .trn-text{min-height:0}
+  .trn.reporting .trn-mid{top:50%;width:min(980px,94vw)}
+  .trn .gc-checks span{margin:0 6px}
   #ring{position:fixed;inset:0;z-index:45;display:none;align-items:center;justify-content:center;gap:22px;background:radial-gradient(circle,rgba(10,6,4,.55),rgba(10,6,4,.2));flex-wrap:wrap;align-content:center}
   #ring.on{display:flex}
   #ring .rt{width:100%;text-align:center;font-weight:800;font-size:18px;text-shadow:0 2px 6px #000;margin-bottom:6px}
@@ -70,9 +107,9 @@
 <div id="hurt"></div>
 <div id="el" class="panel"><div id="elIcon">🔥</div><div><div id="elName">Fire</div><div id="hp"><div id="hpFill"></div></div><div id="fuelBox"><div id="fuel"></div></div></div></div>
 <button id="menuBtn">☰ Menu</button>
-<div id="moves" class="panel"><div id="movesHead">Moves <span>M hide · C re-centre lean · click to cast</span></div><div id="movesList"></div></div>
+<div id="moves" class="panel"><div id="movesHead">Moves <span>M hide · C re-centre · click to cast</span></div><div id="movesList"></div></div>
 <div id="reticle"></div>
-<div id="look"><div id="lookDot"></div></div>
+<div id="look"><i></i><div id="lookDot"></div><div id="leanBar"><b></b></div></div>
 <div id="walk"></div>
 <div id="toast"></div>
 <div id="ring"></div>
@@ -80,17 +117,19 @@
 <div id="loading">Raising the world…</div>
 <div id="intro"><div class="card">
   <h1>Bending <em>World</em></h1>
-  <p>Bend fire with your hands. Your webcam tracks both hands and your upper body — the video never leaves this computer.</p>
+  <p>Bend fire and air with your hands in a peaceful village world. Your webcam tracks your hands, head and eyes — the video never leaves this computer.</p>
   <ul>
-    <li><b>Lean toward the screen</b> to walk (more = run), lean back to step back, lean sideways to strafe.</li>
-    <li><b>🤙 with either hand</b> = look joystick — move that hand left/right/up/down.</li>
-    <li><b>Prayer hands</b> (hold) = element ring. Fire now; water, earth and air come later.</li>
-    <li>20 fire moves — see the list on the right. <b>H</b> shows the skeleton.</li>
+    <li><b>Lean your head toward the screen</b> to walk (more = run), sit back to back up, lean sideways to strafe.</li>
+    <li><b>Turn your head</b> a little to steer — the view keeps turning while you hold it.</li>
+    <li><b>Your eyes aim.</b> Small head moves fine-tune the exact point.</li>
+    <li><b>Prayer hands</b> (hold) = element ring: <b>Fire</b> and <b>Air</b> share the same 20 hand gestures.</li>
+    <li>First time: an ~8 min training teaches the game your hands, eyes and moves. <b>H</b> shows the camera.</li>
   </ul>
   <div class="btns">
     <button class="pri" id="startBtn">Start webcam</button>
-    <button id="practiceBtn">Practice all 20 moves</button>
-    <button id="calBtn">Recalibrate</button>
+    <button id="trainBtn">Full training (~8 min)</button>
+    <button id="retrainBtn">Retrain moves only</button>
+    <button id="practiceBtn">Practice moves</button>
     <button id="keysBtn">Keyboard only</button>
     <button id="newBtn">New world</button>
   </div>
@@ -107,6 +146,7 @@
 <script src="lib/three.min.js"></script>
 <script src="src/postfx.js"></script>
 <script src="src/gesture/core.js"></script>
+<script src="src/gesture/learn.js"></script>
 <script src="src/gesture/sim.js"></script>
 <script src="src/gesture/hud.js"></script>
 <script src="src/gesture/hands3d.js"></script>
@@ -116,12 +156,17 @@
 <script src="src/world/terrain.js"></script>
 <script src="src/physics.js"></script>
 <script src="src/world/chunks.js"></script>
+<script src="src/world/grass.js"></script>
 <script src="src/fx/fx.js"></script>
 <script src="src/combat.js"></script>
-<script src="src/enemies.js"></script>
+<script src="src/townsfolk.js"></script>
 <script src="src/player.js"></script>
+<script src="src/moves/gestures.js"></script>
 <script src="src/moves/system.js"></script>
 <script src="src/moves/fire.js"></script>
+<script src="src/moves/air.js"></script>
+<script src="src/headctl.js"></script>
+<script src="src/train.js"></script>
 <script src="src/ui.js"></script>
 <script src="src/main.js"></script>
 <script type="module" src="src/gesture/tracker.mjs"></script>

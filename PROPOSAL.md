@@ -73,3 +73,12 @@ core.js (+ new: per-finger pinch distances, wrist roll + rate, palm-direction cl
 - First element: **Fire**, all 20 moves.
 - Look: **either hand 🤙** joystick (the other hand keeps bending).
 - Physics: **balanced** — Rapier, ~150 awake bodies; prayer hands → element ring.
+
+## v2 (2026-12-03) — movement, recognition, air, world
+- **Personal training (~8 min):** head range → 9-point + 13-point gaze calibration (ridge model, checked) → 9 hand shapes ×2 (kNN on 31 rotation-invariant features, held-out accuracy) → 20 gestures × 4 reps → idle → replay-tuned per-gesture sensitivity → report + "redo weak gestures". Retrain moves alone from the menu.
+- **Locomotion:** head only. Lean in = walk (more = run), sit back = back up, lean sideways = strafe, turn head past a dead zone = keep turning. Neutral re-seeds each session and drifts slowly while still.
+- **Aim:** eyes pick the area (trained gaze), nose fine-tunes inside a small arc; magnetism to people/objects.
+- **Gestures shared across elements:** 20 element-agnostic detectors; each element maps them to its own spells.
+- **Air:** 20 moves (air punch, cannon, gale, blade slice, barrier, shove, stream, wind wall, updraft, shockwave, pressure burst, tornado, spiral, wind darts, vacuum, boomerang, lift & throw, sky hammer, air jump/glide, calm).
+- **No enemies:** only townspeople — they stroll, chat, watch you, scatter when you bend, get knocked over (never hurt) and get back up.
+- **Look:** storybook/painterly — no ink lines, soft light ramp, smooth hills, wind-swept instanced grass with flower patches, timber-frame cottages with red roofs, destructible stone watchtowers with waving flags, big soft clouds, airy grade + glow.

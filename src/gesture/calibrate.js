@@ -145,6 +145,8 @@
     ];
   }
 
+  G.coreSteps = coreSteps;
+
   // opts: { engine, tracker, TrackerClass, title, practice:[{title,text,detect(state,dt)}],
   //         onDone(calib), onCancel(), skipCore }
   G.runCalibration = function (opts) {

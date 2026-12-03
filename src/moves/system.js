@@ -1,6 +1,7 @@
 // Data-driven move system. An element (or later a wizard class) registers a
-// table of moves; this file runs them against the gesture engine's features:
-//   - global gestures first: prayer hands → element ring, 🤙 → look joystick
+// table of spells, each bound to one of the shared gestures (moves/gestures.js);
+// this file runs the gesture detectors against the engine's features:
+//   - global gesture first: prayer hands → element ring
 //   - holds (shield, flamethrower, hover, meteor charge) keep their hands
 //   - then two-hand moves, then one-hand moves, by priority; a hand that
 //     triggers something is "claimed" for the rest of the frame
@@ -16,6 +17,12 @@
   const Elements = GAME.Elements = {
     list: [], byId: {},
     register(el) {
+      // spell = shared gesture detector + this element's effect
+      el.moves = el.moves.map(e => {
+        const gst = GAME.GESTURE_BY_ID[e.g];
+        if (!gst) throw new Error('unknown gesture ' + e.g + ' for ' + e.id);
+        return Object.assign({}, gst, e, { gesture: gst.name, how: gst.how });
+      });
       el.moves.sort((a, b) => (b.prio || 0) - (a.prio || 0));
       this.list.push(el); this.byId[el.id] = el;
       return el;
@@ -30,7 +37,9 @@
       this.mem = { L: { hist: [] }, R: { hist: [] }, two: { hist: [] } };
       this.events = [];
       this.holds = [];           // active hold events
-      this.look = { L: null, R: null, yawRate: 0, pitchRate: 0, side: null };
+      this.sens = {};             // gesture id → threshold multiplier (tuned per player)
+      this.only = null;           // replay/tuning: run just this gesture
+      this.dry = false;           // replay/tuning: record fires, no effects
       this.ring = { open: false, t: 0, sel: 0, x0: 0, hold: 0 };
       this.onSwitch = null;      // (elementId, unlocked) → void
       this.claim = new Set();
@@ -80,9 +89,10 @@
     update(state, dt) {
       this.t += dt;
       if (!this.enabled || !this.element || !state) return;
-      const K = this.engine.motionK();
+      const K0 = this.engine.motionK();
       const L = state.hands.L, R = state.hands.R, two = state.two;
-      const c = { s: state, K, t: this.t, dt, L, R, two, mem: this.mem, sys: this,
+      if (this.dry) this.holds = this.holds.filter(h => !h.ending);
+      const c = { s: state, K: K0, t: this.t, dt, L, R, two, mem: this.mem, sys: this,
         other: (side) => side === 'L' ? R : L, hist: (side, secs) => this.hist(side, secs) };
       // pushes fire on the way out only: re-arm once the hand has stopped pushing
       for (const side of ['L', 'R']) { const h = state.hands[side]; if (!h || h.vz < 0.7) this.mem[side].armed = true; }
@@ -96,31 +106,14 @@
       this.claim.clear();
 
       // ---- element ring (prayer hands) ----
-      if (this._ring(c, dt)) return;
+      if (!this.noRing && this._ring(c, dt)) return;
 
-      // ---- look joystick: 🤙 on either hand ----
-      this.look.yawRate = 0; this.look.pitchRate = 0; this.look.side = null;
-      for (const side of ['L', 'R']) {
-        const h = state.hands[side];
-        if (h && h.pose === 'shaka') {
-          if (!this.look[side]) this.look[side] = { x0: h.rel.x, y0: h.rel.y, t0: this.t };
-          const a = this.look[side];
-          const shape = (d, dz, full) => {
-            const m = Math.max(0, Math.abs(d) - dz) / (full - dz);
-            return Math.sign(d) * Math.min(1.25, Math.pow(m, 1.25));
-          };
-          // image x grows toward the player's LEFT, so +dx = turn left (+yaw)
-          this.look.yawRate = shape(h.rel.x - a.x0, 0.1, 0.62) * 2.1;
-          this.look.pitchRate = -shape(h.rel.y - a.y0, 0.12, 0.6) * 1.3;
-          this.look.side = side;
-          this.claim.add(side);
-        } else this.look[side] = null;
-      }
-
-      const moves = this.element.moves;
+      const moves = this.only ? this.element.moves.filter(m => m.g === this.only) : this.element.moves;
+      const kOf = (m) => K0 * (this.sens[m.g] || 1);
       // ---- per-frame tracking hooks ----
       for (const m of moves) {
         if (!m.track) continue;
+        c.K = kOf(m);
         if (m.hands === 2) m.track(c, null, this.mem.two, dt);
         else for (const side of ['L', 'R']) m.track(c, state.hands[side], this.mem[side], dt, side);
       }
@@ -130,6 +123,7 @@
         if (ev.ending) continue;
         if (ev.side) ev.h = state.hands[ev.side] || ev.h;
         if (ev.forced) continue;           // timed by tickHolds
+        c.K = kOf(ev.move);
         const ok = ev.move.keep(c, ev);
         if (ok) { ev.lost = 0; ev.alive = true; }
         else { ev.lost = (ev.lost || 0) + dt; if (ev.lost > (ev.move.grace ?? 0.15)) ev.ending = true; }
@@ -138,6 +132,7 @@
 
       // ---- triggers ----
       for (const m of moves) {
+        c.K = kOf(m);
         if (!m.cdPerHand && !this.ready(m.id)) continue;
         if (m.keep && this.holds.some(e => e.move === m && !e.ending)) continue;
         if (m.hands === 2) {

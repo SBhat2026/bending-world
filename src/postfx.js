@@ -138,6 +138,7 @@
       this.r = renderer;
       this.style = style;           // 'realistic' | 'animated'
       const animated = style === 'animated';
+      this.paint = style === 'paint';
       const gl2 = renderer.capabilities.isWebGL2;
       this.rt = new THREE.WebGLRenderTarget(4, 4, {
         type: THREE.HalfFloatType, depthBuffer: true,
@@ -210,7 +211,8 @@
       // bloom chain
       const animated = this.style === 'animated';
       this.mBright.uniforms.tDiffuse.value = this.rt.texture;
-      this.mBright.uniforms.threshold.value = animated ? 0.9 : 1.1;
+      this.mBright.uniforms.threshold.value = this.paint ? 0.8 : animated ? 0.9 : 1.1;
+      this.mBright.uniforms.knee.value = this.paint ? 0.6 : 0.5;
       this._pass(this.mBright, this.levels[0]);
       for (let i = 1; i < LEVELS; i++) {
         const src = this.levels[i - 1];
@@ -233,7 +235,11 @@
       u.cameraNear.value = camera.near; u.cameraFar.value = camera.far;
       const t = rig ? rig.t : 0, n = rig ? rig.n : 0;
       // time-of-day grade: crisp noon, warm golden hour, cool blue night
-      if (animated) {
+      if (this.paint) {
+        // soft storybook grade: airy, saturated, low contrast, generous glow
+        u.sat.value = 1.3; u.contrast.value = 1.04; u.bloomK.value = 0.5;
+        u.vignette.value = 0.16;
+      } else if (animated) {
         u.sat.value = 1.32 - 0.15 * n; u.contrast.value = 1.1; u.bloomK.value = 0.7;
         u.vignette.value = 0.22;
       } else {
@@ -242,6 +248,7 @@
       }
       u.gain.value.set(1 + 0.04 * t * (1 - n), 1, 1 - 0.05 * t * (1 - n) + 0.04 * n);
       u.lift.value.set(0.0, 0.004 * n, 0.018 * n);
+      if (this.paint) { u.gain.value.set(1.02, 1.0, 0.98); u.lift.value.set(0.0, 0.008, 0.025); }
       // sun shafts only when the sun is up and roughly ahead
       u.sunK.value = 0;
       if (rig && rig._sunDir && n < 0.6) {

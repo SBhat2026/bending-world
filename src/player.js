@@ -1,6 +1,5 @@
 // First-person player: Rapier kinematic character (capsule + controller, auto
-// step-up), body-lean locomotion (more sensitive than the swing game, with a
-// slowly self-correcting neutral), 🤙 look joystick, jets/hover, health.
+// step-up), head-driven locomotion + turning (HeadControl), jets/hover, health.
 (function () {
   const GAME = window.GAME;
   const V3 = THREE.Vector3;
@@ -26,7 +25,7 @@
       this.cc.setMinSlopeSlideAngle(60 * Math.PI / 180);
       this.cc.setApplyImpulsesToDynamicBodies(true);
       // locomotion state
-      this.lean = { z: 0, x: 0, z0: 0, x0: 0, walk: 0, strafe: 0, seedT: 0 };
+      this.lean = { walk: 0, strafe: 0 };
       this.keys = {};
       this.mouse = { dx: 0, dy: 0 };
       this.dead = false; this.deadT = 0;
@@ -77,49 +76,26 @@
       if (this.hp <= 0) { this.dead = true; this.deadT = 0; g.toast('Knocked out — respawning…'); }
     }
 
-    // locomotion intent from the body: lean toward the screen = walk
-    _leanInput(state, dt) {
-      const L = this.lean;
-      const b = state && state.body;
-      if (!b || !b.present) { L.walk *= 0.85; L.strafe *= 0.85; L.seedT = 0; return; }
-      const cal = this.g.engine.calib;
-      const zR = (cal.lean && cal.lean.zRange) || 0.14;
-      L.z += (b.leanZ - L.z) * Math.min(1, dt * 7);
-      L.x += (b.leanX - L.x) * Math.min(1, dt * 7);
-      // the first ~0.7 s after the body shows up (or after recenter()) defines neutral
-      if (L.seedT < 0.7) { L.seedT += dt; L.z0 = L.z; L.x0 = L.x; L.walk = L.strafe = 0; return; }
-      const dz = L.z - L.z0, dx = L.x - L.x0;
-      const on = Math.max(0.03, 0.2 * zR), full = Math.max(on + 0.03, 0.75 * zR);
-      let walk = 0;
-      if (dz > on) walk = Math.min(1.35, (dz - on) / (full - on) * 0.7 + 0.3);
-      else if (dz < -on * 1.2) walk = -Math.min(1, (-dz - on * 1.2) / (full - on) * 0.7 + 0.3);
-      let strafe = 0;
-      if (Math.abs(dx) > 0.2) strafe = Math.sign(dx) * Math.min(1, (Math.abs(dx) - 0.2) / 0.55 * 0.7 + 0.3);
-      // neutral drifts with posture: re-centre slowly while you're not leaning
-      if (Math.abs(dz) < on * 0.8) L.z0 += (L.z - L.z0) * Math.min(1, dt / 25);
-      if (Math.abs(dx) < 0.15) L.x0 += (L.x - L.x0) * Math.min(1, dt / 25);
-      L.walk = walk; L.strafe = strafe;
-    }
+    recenter() { if (this.g.head) this.g.head.recenter(); }
 
-    recenter() { this.lean.seedT = 0; }
-
-    update(dt, state, look) {
+    update(dt, head) {
       const g = this.g;
       if (this.dead) {
         this.deadT += dt;
         if (this.deadT > 2.5) { this.dead = false; this.hp = this.maxHp; this.hurtFlash = 0; }
         return;
       }
-      this._leanInput(state, dt);
-      // look: 🤙 joystick, mouse, arrow keys
-      this.yaw += (look ? look.yawRate : 0) * dt;
-      this.pitch += (look ? look.pitchRate : 0) * dt;
+      // head: lean = walk/strafe, turn = look (HeadControl); keys + mouse as fallback
+      const on = head && head.present;
+      this.lean.walk = on ? head.walk : 0; this.lean.strafe = on ? head.strafe : 0;
+      this.yaw += (on ? head.yawRate : 0) * dt;
+      this.pitch += (on ? head.pitchRate : 0) * dt;
       const k = this.keys;
       this.yaw += ((k.ArrowLeft ? 1 : 0) - (k.ArrowRight ? 1 : 0)) * 2.2 * dt;
       this.pitch += ((k.ArrowUp ? 1 : 0) - (k.ArrowDown ? 1 : 0)) * 1.2 * dt;
       this.yaw -= this.mouse.dx * 0.0035; this.pitch -= this.mouse.dy * 0.0035;
       this.mouse.dx = this.mouse.dy = 0;
-      if (!(look && look.side) && !k.ArrowUp && !k.ArrowDown) this.pitch += (-0.04 - this.pitch) * Math.min(1, dt * 0.4);
+      if (!(on && Math.abs(head.pitchRate) > 0.01) && !k.ArrowUp && !k.ArrowDown) this.pitch += (-0.04 - this.pitch) * Math.min(1, dt * 0.4);
       this.pitch = clamp(this.pitch, -1.0, 0.9);
 
       // move intent

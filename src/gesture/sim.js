@@ -13,7 +13,7 @@
   const CURLS = {
     open: [0.15, 0.15, 0.15, 0.15], fist: [3.3, 3.4, 3.4, 3.2],
     thwip: [0.15, 3.4, 3.4, 0.2], point: [0.15, 3.4, 3.4, 3.2], two: [0.15, 0.15, 3.4, 3.2],
-    shaka: [3.4, 3.4, 3.4, 0.15],
+    shaka: [3.4, 3.4, 3.4, 0.15], relaxed: [1.1, 1.35, 1.5, 1.7],
   };
   // [x of MCP, MCP height, segment lengths]
   const FING = [
@@ -26,7 +26,8 @@
   // hand points in the player frame u = (x right, y up, f toward the camera)
   function buildHand(side, h) {
     let curls = (h.curls || CURLS[h.pose || 'open'] || CURLS.open).slice();
-    const pinchF = h.pinch === undefined || h.pinch === null ? -1 : h.pinch;
+    const pm = /^pinch(\d)$/.exec(h.pose || '');
+    const pinchF = pm ? +pm[1] : h.pinch === undefined || h.pinch === null ? -1 : h.pinch;
     if (pinchF >= 0) { curls = CURLS.open.slice(); curls[pinchF] = 1.5; }
     const mx = side === 'R' ? 1 : -1;           // left hand mirrors x
     const pts = new Array(21);
@@ -81,6 +82,8 @@
     R: { pose: 'open', x: 0.2, y: -0.15, f: 0.2, tilt: 0.3 },
     L: { pose: 'open', x: -0.2, y: -0.15, f: 0.2, tilt: 0.3 },
     yaw: 0, pitch: 0, leanX: 0, leanF: 0, noise: 0.0005,
+    // face: head pose + gaze (gx, gy: −1..1 across the screen)
+    gx: 0, gy: 0, face: true,
   });
 
   function frame(s, t) {
@@ -132,7 +135,9 @@
         world: pts.map(p => ({ x: -(p[0] - c[0]), y: -(p[1] - c[1]), z: -(p[2] - c[2]) })),
       });
     }
-    return { t, W, H, hands, pose };
+    const face = s.face ? { sim: { yaw: s.yaw, pitch: -s.pitch, roll: 0, tx: s.leanX * 8, ty: 0, tz: -50 + s.leanF * 8,
+      gx: s.gx + n() * 40, gy: s.gy + n() * 40 } } : null;
+    return { t, W, H, hands, pose, face };
   }
 
   class SimSource {

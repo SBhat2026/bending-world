@@ -97,6 +97,12 @@
       R: { open: [0.35, 0.35, 0.35, 0.4], fist: [3.0, 3.0, 3.0, 2.8], r0: 0.18, r1: 0.7 },
     },
     motionSize: 4,     // 1 subtle … 10 big sweeps — scales every motion threshold
+    // head (face matrix): neutral + signed deltas measured in training
+    face: { yaw0: 0, pitch0: 0, tx0: 0, ty0: 0, tz0: -50, yawR: 0.35, pitchU: 0.22, txR: 4, tzIn: 6, tzOut: -4, done: false },
+    gaze: null,        // ridge model: eye features → screen point
+    shapes: null,      // ShapeModel JSON (personal hand-shape classifier)
+    gestures: null,    // { sens: {gestureId: threshold multiplier}, report }
+    trainedAt: null,
   });
   G.loadCalib = () => {
     try {
@@ -105,7 +111,8 @@
         // fill any field a future version added
         const d = G.defaultCalib();
         return Object.assign(d, c, { hands: Object.assign(d.hands, c.hands || {}),
-                                     lean: Object.assign(d.lean, c.lean || {}) });
+                                     lean: Object.assign(d.lean, c.lean || {}),
+                                     face: Object.assign(d.face, c.face || {}) });
       }
     } catch (e) {}
     return G.defaultCalib();
@@ -156,14 +163,33 @@
       this.pinchF = [0, 1, 2, 3].map(() => new OneEuro(4, 0.5));
       this.pinched = -1; this.pinchT = 0; this.thumbOut = 0;
       this.roll = null; this.rollRate = 0; this.trail = [];
+      this.probs = null; this.shapeP = 0;
     }
     reset() {
+      this.probs = null;
       for (const f of this.pinchF) f.reset();
       this.pinched = -1; this.roll = null; this.rollRate = 0; this.trail.length = 0;
       this.imgF.reset(); this.worldF.reset(); this.depthF.reset();
       for (const f of this.curlF) f.reset();
       this.prev = null; this.vz = 0; this.vel = { x: 0, y: 0 };
     }
+  }
+
+  // ---------- face: head pose + eye features ----------
+  // MediaPipe face mesh indices: iris centres 468 / 473, eye corners
+  // 33·133 and 362·263, lids 159·145 and 386·374, nose tip 1.
+  const EYES = [{ iris: 468, a: 33, b: 133, up: 159, lo: 145 }, { iris: 473, a: 362, b: 263, up: 386, lo: 374 }];
+  const BS = ['eyeLookInLeft', 'eyeLookOutLeft', 'eyeLookUpLeft', 'eyeLookDownLeft',
+              'eyeLookInRight', 'eyeLookOutRight', 'eyeLookUpRight', 'eyeLookDownRight', 'eyeBlinkLeft', 'eyeBlinkRight'];
+  class FaceTrack {
+    constructor() {
+      this.f = { yaw: new OneEuro(1.5, 0.4), pitch: new OneEuro(1.5, 0.4), roll: new OneEuro(1.5, 0.4),
+                 tx: new OneEuro(1.2, 0.08), ty: new OneEuro(1.2, 0.08), tz: new OneEuro(1.0, 0.06) };
+      this.eyeF = Array.from({ length: 4 }, () => new OneEuro(2.5, 0.8));
+      this.gazeF = [new OneEuro(0.9, 1.2), new OneEuro(0.9, 1.2)];
+      this.present = false; this.lostT = 0;
+    }
+    reset() { for (const k in this.f) this.f[k].reset(); for (const f of this.eyeF) f.reset(); for (const f of this.gazeF) f.reset(); }
   }
 
   // ---------- the engine ----------
@@ -177,12 +203,19 @@
       this.fps = 0; this._fpsT = 0; this._fpsN = 0;
       this.lastT = 0;
       this.brightness = null;
+      this.face = new FaceTrack();
+      this._buildModels();
       G.lastEngine = this;
+    }
+    _buildModels() {
+      const c = this.calib;
+      this.shapeModel = c.shapes && G.ShapeModel ? new G.ShapeModel(c.shapes) : null;
+      if (this.shapeModel && !this.shapeModel.trained) this.shapeModel = null;
     }
     on(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); return () => this.off(ev, fn); }
     off(ev, fn) { const l = this.listeners[ev]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } }
     emit(ev, ...a) { const l = this.listeners[ev]; if (l) for (const fn of l.slice()) fn(...a); }
-    setCalib(c) { this.calib = c; }
+    setCalib(c) { this.calib = c; this._buildModels(); }
 
     // motion thresholds scale with the player's chosen motion size (1..10):
     // size 4 → 0.85×, size 10 → 1.45× the reference motion
@@ -230,7 +263,8 @@
 
       const framing = this._framing(body, W, Hh);
       const two = this._twoHands(out, dt);
-      this.state = { t, dt, W, H: Hh, body, hands: out, two, framing, fps: this.fps };
+      const face = this._faceFeatures(raw.face, t, dt, W, Hh);
+      this.state = { t, dt, W, H: Hh, body, hands: out, two, framing, face, fps: this.fps };
       this.emit('frame', this.state);
       return this.state;
     }
@@ -313,9 +347,26 @@
         else if (!tr.bits[i] && ext[i] > 0.62) tr.bits[i] = 1;
       }
       const code = tr.bits.join('');
-      const cand = code === '1111' ? 'open' : code === '0000' ? 'fist'
-        : code === '1001' ? 'thwip' : code === '1000' ? 'point' : code === '1100' ? 'two'
-        : code === '0001' && tr.thumbOut ? 'shaka' : 'other';
+      let cand, shape = null;
+      if (this.shapeModel) {
+        // personal classifier: smoothed class probabilities with hysteresis
+        const r = this.shapeModel.predict(G.shapeFeatures(world));
+        const P = tr.probs || (tr.probs = {});
+        for (const k of this.shapeModel.classes) P[k] = (P[k] || 0) * 0.45 + (r.probs[k] || 0) * 0.55;
+        if (r.d1 > this.shapeModel.reject) for (const k in P) P[k] *= 0.6;
+        let best = 'relaxed', bp = 0;
+        for (const k in P) if (P[k] > bp) { bp = P[k]; best = k; }
+        const curName = tr.pose === 'other' ? 'relaxed' : /^pinch/.test(tr.shape || '') ? tr.shape : tr.pose;
+        const curP = P[curName] || 0;
+        shape = (bp > 0.5 && bp > curP + 0.12) || curP < 0.3 ? best : curName;
+        if (bp < 0.4) shape = 'relaxed';
+        tr.shape = shape; tr.shapeP = P[shape] || 0;
+        cand = shape === 'relaxed' ? 'other' : /^pinch/.test(shape) ? 'pinch' : shape;
+      } else {
+        cand = code === '1111' ? 'open' : code === '0000' ? 'fist'
+          : code === '1000' ? 'point' : code === '1100' ? 'two'
+          : code === '0001' && tr.thumbOut ? 'shaka' : 'other';
+      }
       // debounce: a new pose must hold two frames before it counts
       if (cand === tr.cand) tr.candN++; else { tr.cand = cand; tr.candN = 1; }
       if (tr.candN >= 2 && cand !== tr.pose) {
@@ -377,6 +428,12 @@
         if (tr.pinched < 0 && pinch[f] < 0.3 && pinch[f] < 0.72 * pinch[order[1]] && othersOut >= 2) {
           tr.pinched = f; tr.pinchT = 0;
         }
+        if (shape !== null) {         // trained: the classifier decides which pinch
+          const pf = /^pinch(\d)$/.exec(shape);
+          const want = pf ? +pf[1] : -1;
+          if (want !== tr.pinchedC) { tr.pinchedC = want; tr.pinchTC = 0; } else tr.pinchTC = (tr.pinchTC || 0) + dt;
+          tr.pinched = want; tr.pinchT = tr.pinchTC;
+        }
       }
       // thumb out to the side (🤙 / 👍): tip far from the middle knuckle
       const thumbD = Math.hypot(world[4].x - world[9].x, world[4].y - world[9].y, world[4].z - world[9].z) / palmSz;
@@ -428,7 +485,7 @@
         pinch, pinched: tr.pinched, pinchT: tr.pinchT, thumbOut: !!tr.thumbOut, thumbD,
         roll, rollRate: tr.rollRate, rollRaw: tr.rollRaw || 0, palmDir, tipRel, circle, sw, palmSz,
         side: tr.side, present: true, img, world, wf, curl, ext, bits: tr.bits.slice(),
-        pose, poseT: tr.poseT, rel, cx, cy, z, reach, reachRaw,
+        pose, poseT: tr.poseT, rel, cx, cy, z, reach, reachRaw, shape: tr.shape || null, shapeP: tr.shapeP, trained: !!this.shapeModel,
         vel: { x: tr.vel.x, y: tr.vel.y }, vz: tr.vz,
         speed: Math.hypot(tr.vel.x, tr.vel.y), palmN, dir: idx, fingersDir,
         depthRatio: z / torsoZ,
@@ -436,6 +493,73 @@
       tr.prev = { rel, reach };
       tr.last = st;
       return st;
+    }
+
+    // Face → raw head pose (radians, cm) + eye features; normalized head
+    // controls (calibrated) and a gaze point (if a gaze model is trained).
+    _faceFeatures(rf, t, dt, W, Hh) {
+      const F = this.face;
+      if (!rf) {
+        F.lostT += dt;
+        if (F.lostT > 0.3) { if (F.present) F.reset(); F.present = false; }
+        return F.present && F.last ? F.last : { present: false };
+      }
+      F.lostT = 0; F.present = true;
+      let yaw, pitch, roll, tx, ty, tz, eye;
+      if (rf.sim) {
+        ({ yaw, pitch, roll, tx, ty, tz } = rf.sim);
+        eye = [rf.sim.gx * 0.3 + yaw * 0.05, rf.sim.gy * 0.2, rf.sim.gx * 0.3 + yaw * 0.05, rf.sim.gy * 0.2];
+      } else {
+        const lm = rf.lm, m = rf.mat;
+        if (m) {
+          // column-major 4×4: face model → camera (cm). Column 2 = the face's forward axis.
+          const fz = [m[8], m[9], m[10]], fx = [m[0], m[1], m[2]];
+          yaw = Math.atan2(fz[0], fz[2]); pitch = Math.asin(clamp(-fz[1], -1, 1)); roll = Math.atan2(fx[1], fx[0]);
+          tx = m[12]; ty = m[13]; tz = m[14];
+        } else {
+          const n = lm[1], l = lm[33], r = lm[263];
+          const ew = Math.hypot((r.x - l.x) * W, (r.y - l.y) * Hh) || 1;
+          yaw = ((n.x - (l.x + r.x) / 2) * W) / ew; pitch = ((n.y - (l.y + r.y) / 2) * Hh) / ew - 0.5; roll = Math.atan2((r.y - l.y) * Hh, (r.x - l.x) * W);
+          tx = ((l.x + r.x) / 2 - 0.5) * 30; ty = ((l.y + r.y) / 2 - 0.5) * 30; tz = -2400 / ew;
+        }
+        eye = [];
+        for (const E of EYES) {
+          if (!lm[E.iris]) { eye.push(0, 0); continue; }
+          const a = lm[E.a], b = lm[E.b], c = lm[E.iris];
+          const ax = a.x * W, ay = a.y * Hh, bx = b.x * W, by = b.y * Hh, cx = c.x * W, cy = c.y * Hh;
+          const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey || 1, L = Math.sqrt(L2);
+          const u = ((cx - ax) * ex + (cy - ay) * ey) / L2;                    // along the eye
+          const midY = (lm[E.up].y + lm[E.lo].y) / 2 * Hh;
+          const v = (cy - midY) / L;                                            // up / down
+          eye.push(u, v);
+        }
+      }
+      const f = F.f;
+      yaw = f.yaw.filter(yaw, t); pitch = f.pitch.filter(pitch, t); roll = f.roll.filter(roll, t);
+      tx = f.tx.filter(tx, t); ty = f.ty.filter(ty, t); tz = f.tz.filter(tz, t);
+      eye = eye.map((v, i) => F.eyeF[i].filter(v, t));
+      const bs = rf.sim ? BS.map((k, i) => i < 8 ? Math.max(0, [rf.sim.gx, -rf.sim.gx, rf.sim.gy, -rf.sim.gy][i % 4]) : 0) : BS.map(k => rf.bs[k] || 0);
+      // features the gaze model reads
+      const gazeX = [eye[0], eye[1], eye[2], eye[3], bs[0], bs[1], bs[2], bs[3], bs[4], bs[5], bs[6], bs[7], yaw, pitch, tx, ty, tz * 0.1];
+      const c = this.calib.face;
+      const sgn = (d, pos, neg) => d >= 0 ? d / (pos || 1) : -d / (neg || -1);
+      const head = {
+        yaw: clamp((yaw - c.yaw0) / (c.yawR || 0.35), -2, 2),          // +1 = turned fully to the player's right
+        pitch: clamp((pitch - c.pitch0) / (c.pitchU || 0.22), -2, 2),  // +1 = looking up
+        side: clamp((tx - c.tx0) / (c.txR || 4), -2, 2),               // +1 = leaning to the right
+        lean: clamp(sgn(tz - c.tz0, c.tzIn, c.tzOut), -2, 2),          // +1 = leaning in, −1 = sitting back
+      };
+      let gaze = null;
+      const blink = (bs[8] + bs[9]) / 2;
+      if (this.calib.gaze && G.ridgePredict) {
+        const g = G.ridgePredict(this.calib.gaze, gazeX);
+        const raw = { x: clamp(g[0], -0.1, 1.1), y: clamp(g[1], -0.1, 1.1) };
+        gaze = blink > 0.5 && F.last && F.last.gaze ? F.last.gaze
+          : { x: F.gazeF[0].filter(raw.x, t), y: F.gazeF[1].filter(raw.y, t), rx: raw.x, ry: raw.y };
+      }
+      const out = { present: true, yaw, pitch, roll, tx, ty, tz, eye, bs, gazeX, head, gaze, blink };
+      F.last = out;
+      return out;
     }
 
     // Relations between the two hands: spacing (shoulder widths) and how fast

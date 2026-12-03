@@ -10,7 +10,7 @@
   const params = new URLSearchParams(location.search);
 
   // elements still to come: shown in the ring as locked
-  for (const [id, name, color] of [['water', 'Water', '#3fa8ff'], ['earth', 'Earth', '#b08a52'], ['air', 'Air', '#cfe8f0']])
+  for (const [id, name, color] of [['water', 'Water', '#3fa8ff'], ['earth', 'Earth', '#b08a52']])
     GAME.Elements.register({ id, name, color, unlocked: false, moves: [] });
 
   async function boot(R) {
@@ -22,26 +22,26 @@
     renderer.setSize(innerWidth, innerHeight);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
+    renderer.toneMappingExposure = 0.8;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     $('stage').appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 420);
     camera.rotation.order = 'YXZ';
     scene.add(camera);
-    const post = new GAME.PostFX(renderer, 'animated');
-    post.uF.inkK.value = 0.85; post.uF.halftoneK.value = 0.35;
+    // storybook look: no ink lines, soft glow, airy grade
+    const post = new GAME.PostFX(renderer, 'paint');
 
     // painted sky + fog
-    const SKY = { top: 0x3f86d6, mid: 0x8cc4ec, bot: 0xffe0b0, fog: 0xb9d6ea };
+    const SKY = { top: 0x4f8fe0, mid: 0x93c5f0, bot: 0xe2eef0, fog: 0xc4dcea };
     const skyU = { top: { value: C(SKY.top) }, mid: { value: C(SKY.mid) }, bot: { value: C(SKY.bot) } };
     const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
       vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP;
         void main(){ float y = normalize(vP).y;
-          vec3 c = mix(bot, mid, smoothstep(-0.02, 0.18, y)); c = mix(c, top, smoothstep(0.18, 0.7, y));
+          vec3 c = mix(bot, mid, smoothstep(-0.02, 0.24, y)); c = mix(c, top, smoothstep(0.24, 0.85, y));
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
           #include <encodings_fragment>
@@ -49,28 +49,33 @@
     }));
     sky.renderOrder = -1;
     scene.add(sky);
-    scene.fog = new THREE.Fog(C(SKY.fog), 55, 112);
+    scene.fog = new THREE.Fog(C(SKY.fog), 48, 150);
     // toon clouds
     const clouds = new THREE.Group();
-    const cloudMat = new THREE.MeshToonMaterial({ color: C(0xffffff), fog: false, gradientMap: null, emissive: C(0x8a9ab0), emissiveIntensity: 0.5 });
+    // big soft cumulus: sunlit tops, cool lavender undersides
+    const cloudMat = new THREE.MeshLambertMaterial({ color: C(0xffffff), fog: false, emissive: C(0xb4bfd8), emissiveIntensity: 0.62 });
+    const cloudGeo = new THREE.IcosahedronGeometry(1, 3);
     const crng = GAME.rng(seed ^ 77);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 18; i++) {
       const cg = new THREE.Group();
-      for (let j = 0; j < 4; j++) {
-        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), cloudMat);
-        b.position.set((j - 1.5) * 9 + crng() * 4, crng() * 4, crng() * 6);
-        b.scale.set(9 + crng() * 6, 4 + crng() * 3, 7 + crng() * 4);
+      const nb = 5 + ((crng() * 4) | 0), span = 7 + crng() * 4;
+      for (let j = 0; j < nb; j++) {
+        const b = new THREE.Mesh(cloudGeo, cloudMat);
+        const u = j / (nb - 1) - 0.5, big = 1 - Math.abs(u) * 1.2;
+        b.position.set(u * span * nb * 0.75 + crng() * 4, big * 6 + crng() * 3, crng() * 8 - 4);
+        const sc = 8 + big * 9 + crng() * 4;
+        b.scale.set(sc * 1.15, sc * (0.65 + crng() * 0.2), sc);
         cg.add(b);
       }
-      const a = crng() * 6.28, d = 250 + crng() * 80;
-      cg.position.set(Math.cos(a) * d, 70 + crng() * 50, Math.sin(a) * d);
+      const a = crng() * 6.28, d = 230 + crng() * 90;
+      cg.position.set(Math.cos(a) * d, 55 + crng() * 55, Math.sin(a) * d);
       cg.lookAt(0, cg.position.y, 0);
       clouds.add(cg);
     }
     scene.add(clouds);
 
-    const hemi = new THREE.HemisphereLight(C(0xdcecff), C(0x6a5a40), 0.75);
-    const sun = new THREE.DirectionalLight(C(0xfff0d8), 2.0);
+    const hemi = new THREE.HemisphereLight(C(0xd8ebff), C(0x7f9a5a), 0.8);
+    const sun = new THREE.DirectionalLight(C(0xfff0d4), 1.85);
     const SUN_DIR = new V3(-0.45, 0.8, 0.35).normalize();
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -100,20 +105,26 @@
     g.world = new GAME.World(g);
     g.fx = new GAME.FX(scene, camera);
     g.combat = new GAME.Combat(g);
-    g.enemies = new GAME.Enemies(g);
+    g.enemies = g.folk = new GAME.Townsfolk(g);
+    g.grass = GAME.grass = new GAME.Grass(scene, g.terrain, g.world);
     const spawn = new V3(g.terrain.spawn.x, g.terrain.surface(g.terrain.spawn.x, g.terrain.spawn.z) + 0.1, g.terrain.spawn.z);
     // build the 3×3 around the spawn before the player exists, so it lands on ground
     for (let i = 0; i < 9; i++) g.world.update(spawn, 1);
     g.player = new GAME.Player(g, spawn);
     g.engine = new G.Engine();
+    g.head = new GAME.HeadControl();
     g.moves = new GAME.MoveSystem(g.engine);
     g.moves.setElement('fire');
+    const applySens = () => { g.moves.sens = (g.engine.calib.gestures && g.engine.calib.gestures.sens) || {}; };
+    applySens();
     g.ui = new GAME.UI(g);
     g.ui.buildMoves(g.moves.element);
     g.hud = new G.GestureHUD({ visible: false });
     g.rig = new G.HandRig('bender');
     // fire-bender bracers
     for (const s of ['L', 'R']) g.rig.hands[s].band.material.color.copy(C(0xc0461a));
+    // bracers + shield take the element's colour
+    const tintFor = (id) => id === 'air' ? [0x6fa8c8, 0xbfe8ff, 0xffffff] : [0xc0461a, 0xff8a2a, 0xffc04a];
     g.toast = (t) => g.ui.toast(t);
     g.popup = (t, col) => g.hud.popup(t, col || '#ffb347');
 
@@ -125,7 +136,11 @@
     camera.add(shieldMesh);
     g.shield = {
       active: false, side: 'R', k: 0, hitT: 0,
-      on(side) { this.active = true; this.side = side; },
+      on(side, el) {
+        this.active = true; this.side = side;
+        const [, d, r] = tintFor(el || g.moves.element.id);
+        disc.material.color.copy(C(d)).multiplyScalar(1.4); rim.material.color.copy(C(r)).multiplyScalar(el === 'air' ? 2 : 3);
+      },
       off() { this.active = false; },
       hit() { this.hitT = 0.3; },
       blocks(p) {
@@ -135,36 +150,43 @@
       },
     };
 
-    // ---------- aiming ----------
-    const _q = new THREE.Quaternion();
+    // ---------- aiming: eyes (+ nose fine-tune) pick a screen point ----------
+    g.aim = { x: 0.5, y: 0.5, dir: new V3(0, 0, -1), point: new V3(), entity: null, enemy: null };
+    const _ndc = new V3();
+    function updateAim() {
+      const A = g.aim;
+      const useHead = g.active && g.head.present;
+      const tx = useHead ? g.head.aim.x : 0.5, ty = useHead ? g.head.aim.y : 0.5;
+      A.x = tx; A.y = ty;
+      _ndc.set(tx * 2 - 1, -(ty * 2 - 1), 0.5).unproject(camera);
+      A.dir.copy(_ndc).sub(camera.position).normalize();
+      A.enemy = null; A.entity = null;
+      // magnetism: a person or loose object close to the ray wins
+      const foe = g.enemies.inCone(camera.position, A.dir, 60, 0.07)[0];
+      if (foe) { A.enemy = foe; A.point.copy(foe.center()); A.dir.lerp(A.point.clone().sub(camera.position).normalize(), 0.6).normalize(); return; }
+      const hit = g.phys.ray(camera.position, A.dir, 90, g.player.collider);
+      if (hit) { A.point.copy(hit.point); A.entity = hit.entity && !hit.entity.ground ? hit.entity : null; A.normal = hit.normal; }
+      else A.point.copy(camera.position).addScaledVector(A.dir, 90);
+    }
+    g.updateAim = updateAim;
     g.handPos = (side) => {
       const p = side && g.rig.isShown(side) ? g.rig.worldPoint(side, 9) : null;
       if (p) return p;
       return new V3(side === 'L' ? -0.28 : side === 'R' ? 0.28 : 0, -0.28, -0.6).applyMatrix4(camera.matrixWorld);
     };
-    // view direction bent toward where the hand is, then nudged onto a nearby foe
+    // from the hand toward the aimed point (both hands converge where you look)
     g.aimDir = (side) => {
-      const d = camera.getWorldDirection(new V3());
-      const st = g.engine.state;
-      const h = side && st && st.hands[side];
-      if (h) {
-        const sx = side === 'R' ? -0.45 : 0.45;
-        const yaw = clamp((h.rel.x - sx) * 0.32, -0.4, 0.4);
-        const pitch = clamp(-(h.rel.y - 0.15) * 0.3, -0.3, 0.35);
-        const right = new V3().crossVectors(d, camera.up).normalize();
-        d.applyQuaternion(_q.setFromAxisAngle(camera.up, yaw)).applyQuaternion(_q.setFromAxisAngle(right, pitch));
-      }
-      const foe = g.enemies.inCone(camera.position, d, 45, 0.16)[0];
-      if (foe) d.lerp(foe.center().clone().sub(camera.position).normalize(), 0.7).normalize();
-      return d;
+      if (!side) return g.aim.dir.clone();
+      const from = g.handPos(side);
+      const d = g.aim.point.clone().sub(from);
+      return d.lengthSq() > 4 ? d.normalize() : g.aim.dir.clone();
     };
     g.aimPoint = (side, max = 40) => {
-      const d = g.aimDir(side);
-      const foe = g.enemies.inCone(camera.position, d, max, 0.1)[0];
-      if (foe) return { point: foe.pos.clone(), enemy: foe };
-      const hit = g.phys.ray(camera.position, d, max, g.player.collider);
-      if (hit) return { point: hit.point, entity: hit.entity, normal: hit.normal };
-      const p = camera.position.clone().addScaledVector(d, max);
+      const A = g.aim;
+      if (A.enemy) return { point: A.enemy.pos.clone(), enemy: A.enemy };
+      const d = A.point.distanceTo(camera.position);
+      if (d <= max) return { point: A.point.clone(), entity: A.entity, normal: A.normal };
+      const p = camera.position.clone().addScaledVector(A.dir, max);
       p.y = g.terrain.surface(p.x, p.z);
       return { point: p };
     };
@@ -174,16 +196,16 @@
       const side = g.lastSide || 'R';
       g.moves.force(id, side, m.keep ? { holdFor: id === 'meteor' ? 1.6 : 2.5, thrown: true } : {});
     };
-    g.onKill = (e) => { if (e.type !== 'golem') g.popup(e.type === 'beast' ? 'SPIRIT BEAST DOWN' : 'BANDIT DOWN', '#ffd28a'); };
 
     // ---------- gesture → moves ----------
     g.engine.on('frame', (state) => {
-      if (!g.active) return;
+      if (!g.active || GAME.trainer) return;
+      g.head.update(state.face, state.dt);
       g.moves.update(state, state.dt);
       for (const s of ['L', 'R']) { const h = state.hands[s]; if (h && h.speed > 1.5) g.lastSide = s; }
     });
     g.moves.onSwitch = (id, ok) => {
-      if (ok) { g.ui.buildMoves(GAME.Elements.byId[id]); g.popup(GAME.Elements.byId[id].name.toUpperCase(), GAME.Elements.byId[id].color); }
+      if (ok) { for (const s of ['L', 'R']) g.rig.hands[s].band.material.color.copy(C(tintFor(id)[0])); g.ui.buildMoves(GAME.Elements.byId[id]); g.popup(GAME.Elements.byId[id].name.toUpperCase(), GAME.Elements.byId[id].color); }
       else g.toast(`${GAME.Elements.byId[id].name} bending comes later — staying with ${g.moves.element.name}`);
     };
 
@@ -194,12 +216,12 @@
       P.keys[e.code] = true;
       if (e.code === 'KeyH') g.hud.setVisible(!g.hud.visible);
       if (e.code === 'KeyM') $('moves').classList.toggle('min');
-      if (e.code === 'KeyC') { P.recenter(); g.toast('Sit naturally — re-centring your lean'); }
+      if (e.code === 'KeyC') { P.recenter(); g.toast('Sit naturally, look at the middle — re-centring'); }
       const dm = /^Digit(\d)$/.exec(e.code);
-      if (dm && g.active) {
+      if (dm && !GAME.trainer) {
         const n = (+dm[1] + 9) % 10 + (e.shiftKey ? 10 : 0);
-        const id = GAME.MOVE_ORDER[n];
-        if (id) g.castById(id);
+        const m = g.moves.element.moves.find(x => x.g === GAME.GESTURE_ORDER[n]);
+        if (m) g.castById(m.id);
       }
     });
     addEventListener('keyup', (e) => { P.keys[e.code] = false; });
@@ -238,7 +260,8 @@
       g.time += dt;
       const t0 = performance.now();
       g.world.update(P.pos, 1);
-      P.update(dt, g.active ? g.engine.state : null, g.moves.look);
+      g.grass.update(dt, P.pos);
+      P.update(dt, g.active && !GAME.trainer ? g.head : null);
       // moves
       for (const ev of g.moves.drain()) {
         try {
@@ -246,6 +269,7 @@
           else if (ev.move.cast) ev.move.cast(g, ev);
         } catch (err) { console.error('[move]', ev.id, err); }
         if (ev.side) g.lastSide = ev.side;
+        g.folk.alarm(P.pos, ev.move.heavy ? 26 : 16);
         g.ui.flash(ev.id);
         if (!['jab'].includes(ev.id)) g.popup(ev.move.name.toUpperCase());
         if (G.telemetryEvent) G.telemetryEvent('move', { id: ev.id, side: ev.side || 'both', forced: !!ev.forced });
@@ -262,6 +286,7 @@
       for (const pl of Object.values(g.world.pools)) pl.flush();
       g.fx.update(dt);
       P.applyCamera(camera, g.fx.shake);
+      updateAim();
       // shield follows the hand side
       const S = g.shield;
       S.k += ((S.active ? 1 : 0) - S.k) * Math.min(1, dt * 12);
@@ -289,13 +314,10 @@
       g.rig.sync(camera);
       g.rig.update(g.active ? g.engine.state : null, dt);
       g.rig.render(renderer);
-      // reticle: where the most recently used hand would shoot
-      if (g.active && g.engine.state) {
-        const d = g.aimDir(g.lastSide || 'R');
-        const p = camera.position.clone().addScaledVector(d, 20).project(camera);
-        g.ui.reticle((p.x * 0.5 + 0.5) * innerWidth, (-p.y * 0.5 + 0.5) * innerHeight, p.z < 1);
-      } else g.ui.reticle(innerWidth / 2, innerHeight / 2, true);
+      // reticle: where your eyes (+ nose) are aiming
+      g.ui.reticle(g.aim.x * innerWidth, g.aim.y * innerHeight, !GAME.trainer, !!(g.aim.enemy || g.aim.entity));
       g.ui.update(dt);
+      g.ui.headGauge(g.active ? g.head : null);
       g.ui.ring(g.moves.ring, GAME.Elements.list);
       if (g.active) g.hud.draw(g.engine.state, `${g.engine.fps ? g.engine.fps.toFixed(0) : '–'} tracking fps · ${g.source && g.source.procMs ? g.source.procMs.toFixed(0) : '–'} ms`);
       // stats
@@ -304,7 +326,7 @@
       statT += dt;
       if (statT > 0.25) {
         statT = 0;
-        g.ui.stats(`${fps.toFixed(0)} fps · tracking ${g.engine.fps ? g.engine.fps.toFixed(0) : '–'} · physics ${g.phys.stepMs.toFixed(1)} ms, ${g.phys.awake || 0} moving · ${g.world.chunks.size} chunks · ${g.enemies.list.filter(e => e.alive).length} foes · ${g.combat.burning.size} fires · seed ${seed}`);
+        g.ui.stats(`${fps.toFixed(0)} fps · tracking ${g.engine.fps ? g.engine.fps.toFixed(0) : '–'} · physics ${g.phys.stepMs.toFixed(1)} ms, ${g.phys.awake || 0} moving · ${g.world.chunks.size} chunks · ${g.enemies.list.length} villagers · ${g.combat.burning.size} fires · seed ${seed}`);
       }
       quality(dt);
     }
@@ -343,36 +365,19 @@
       g.source = new G.Tracker(g.engine);
       return g.source;
     }
-    function practice() {
-      const steps = [];
-      const sys = new GAME.MoveSystem(g.engine);
-      sys.setElement('fire');
-      const want = ['look', 'jab', 'shield', 'whip', 'flamethrower', 'darts'];
-      for (const id of want) {
-        if (id === 'look') {
-          steps.push({ title: 'Look around', text: 'Make 🤙 (thumb + pinky out) with EITHER hand, then move that hand left or right to turn. Drop the pose to stop.',
-            reset() {}, detect: (s) => ['L', 'R'].some(k => s.hands[k] && s.hands[k].pose === 'shaka') && Math.abs(sys.look.yawRate) > 0.6,
-            hint: (s) => { const h = s.hands.R || s.hands.L; sys.update(s, s.dt); return h ? `Reads as <b>${h.pose}</b>` : '<span class="bad">Show your hand</span>'; } });
-          continue;
-        }
-        const m = sys.element.moves.find(x => x.id === id);
-        steps.push({ title: m.name, text: m.how + '.', reset() { sys.drain(); },
-          detect: (s, dt) => { sys.update(s, dt); return sys.drain().some(e => e.id === id); },
-          hint: (s) => { const h = s.hands.R || s.hands.L; return h ? `Reads as <b>${h.pose}</b> · palm ${h.palmDir} · push ${h.vz.toFixed(1)}/s` : '<span class="bad">Show your hands</span>'; } });
-      }
-      return steps;
-    }
     function movePractice() {
       // every move, one after another (skippable)
       const sys = new GAME.MoveSystem(g.engine);
       sys.setElement('fire');
-      return GAME.MOVE_ORDER.map((id) => {
-        const m = sys.element.moves.find(x => x.id === id);
-        return { title: `${m.name} ${({ 1: '✅', 2: '⚠️', 3: '⚠️⚠️' })[m.tier]}`, text: m.how + '.', reset() { sys.drain(); for (const h of sys.holds) h.ending = true; sys.holds.length = 0; },
-          detect: (s, dt) => { sys.update(s, dt); return sys.drain().some(e => e.id === id); },
-          hint: (s) => { const h = s.hands.R || s.hands.L; return h ? `R <b>${s.hands.R ? s.hands.R.pose : '–'}</b> · L <b>${s.hands.L ? s.hands.L.pose : '–'}</b> · palm ${h.palmDir} · pinch ${h.pinched >= 0 ? ['index', 'middle', 'ring', 'pinky'][h.pinched] : '–'}` : '<span class="bad">Show your hands</span>'; } };
+      sys.sens = g.moves.sens; sys.noRing = true; sys.dry = true;
+      return GAME.GESTURE_ORDER.map((gid) => {
+        const m = sys.element.moves.find(x => x.g === gid);
+        return { title: `${m.gesture} → ${m.name}`, text: m.how + '.', reset() { sys.drain(); for (const h of sys.holds) h.ending = true; sys.holds.length = 0; },
+          detect: (s, dt) => { sys.update(s, dt); return sys.drain().some(e => e.move.g === gid); },
+          hint: (s) => { const h = s.hands.R || s.hands.L; return h ? `R <b>${s.hands.R ? s.hands.R.shape || s.hands.R.pose : '–'}</b> · L <b>${s.hands.L ? s.hands.L.shape || s.hands.L.pose : '–'}</b> · palm ${h.palmDir} · pinch ${h.pinched >= 0 ? ['index', 'middle', 'ring', 'pinky'][h.pinched] : '–'}` : '<span class="bad">Show your hands</span>'; } };
       });
     }
+    const trained = () => { const c = g.engine.calib; return !!(c.shapes && c.gestures && c.face && c.face.done); };
     async function start(mode) {
       $('intro').style.display = 'none';
       if (mode === 'keys') { g.active = false; g.toast('Keyboard mode: WASD move · drag to look · 1–0 / ⇧1–0 cast'); return; }
@@ -383,20 +388,21 @@
         if (!g.active) { $('intro').style.display = ''; $('msg').textContent = src.error || 'Camera unavailable'; return; }
         g.hud.setVisible(true);
         g.player.recenter();
-        g.toast('Lean in to walk · 🤙 to look · prayer hands to switch element · C re-centres');
+        g.toast('Lean your head in to walk · turn it to steer · look to aim · prayer hands = element ring · C re-centres');
         if (G.telemetryEvent) G.telemetryEvent('game', { state: 'playing', seed });
       };
-      const cal = (opts) => G.runCalibration(Object.assign({ engine: g.engine, tracker: src, TrackerClass: G.isSim ? G.SimSource : G.Tracker,
-        title: 'Bending World · webcam setup', startLabel: 'Play', skip: ['head'],
-        texts: { lean: 'Lean your body to the left, then to the right. Leaning sideways strafes.' },
-        onDone: go, onCancel: () => { $('intro').style.display = ''; } }, opts));
-      if (mode === 'practice') cal({ skipCore: true, practice: movePractice(), title: 'Fire moves · practice', startLabel: 'Play' });
-      else if (mode === 'recal' || !g.engine.calib.done) cal({ practice: practice() });
+      const train = (o) => GAME.runTraining(Object.assign({ engine: g.engine, tracker: src, startLabel: 'Play',
+        onDone: () => { applySens(); go(); }, onCancel: () => { $('intro').style.display = ''; } }, o));
+      if (mode === 'practice') G.runCalibration({ engine: g.engine, tracker: src, TrackerClass: G.isSim ? G.SimSource : G.Tracker,
+        skipCore: true, practice: movePractice(), title: 'Moves · practice', startLabel: 'Play', onDone: go, onCancel: () => { $('intro').style.display = ''; } });
+      else if (mode === 'train' || !trained()) train({});
+      else if (mode === 'retrain') train({ sections: ['gestures', 'tune'] });
       else go();
     }
     $('startBtn').addEventListener('click', () => start('play'));
     $('keysBtn').addEventListener('click', () => start('keys'));
-    $('calBtn').addEventListener('click', () => start('recal'));
+    $('trainBtn').addEventListener('click', () => start('train'));
+    $('retrainBtn').addEventListener('click', () => start('retrain'));
     $('practiceBtn').addEventListener('click', () => start('practice'));
     $('newBtn').addEventListener('click', () => { location.search = ''; });
     $('menuBtn').addEventListener('click', () => { $('intro').style.display = ''; });

@@ -1,5 +1,5 @@
-// FIRE — 20 moves. Each entry pairs a gesture detector (engine features → fire?)
-// with its effect. Thresholds scale with the player's motion size (c.K).
+// FIRE — 20 spells, one per shared gesture (src/moves/gestures.js: `g`).
+// This file only holds the effects.
 // Image axes in the engine: rel.x grows toward the player's LEFT, rel.y DOWN;
 // palmN is in camera space (−z = toward the screen).
 (function () {
@@ -7,10 +7,6 @@
   const V3 = THREE.Vector3;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const ORANGE = 0xff7a1a, HOT = 0xffc04a;
-  const extAvg = (h) => (h.ext[0] + h.ext[1] + h.ext[2] + h.ext[3]) / 4;
-  const isOpen = (h) => h.pose === 'open' || (h.pose === 'other' && extAvg(h) > 0.62);
-  const isFist = (h) => h.pose === 'fist' || (h.pose === 'other' && extAvg(h) < 0.22 && !h.thumbOut);
-  const twoFinger = (h) => h.pose === 'two' || (h.ext[0] > 0.6 && h.ext[1] > 0.6 && h.ext[2] < 0.4 && h.ext[3] < 0.4);
 
   // ---------- shared effect helpers ----------
   function explode(g, p, r, power, dmg, heat = 0.8, o = {}) {
@@ -49,16 +45,7 @@
 
   // 1 Jab
   add({
-    id: 'jab', name: 'Fire Jab', tier: 1, hands: 1, prio: 40, cd: 0.26, cdPerHand: true,
-    how: 'Fist, fast punch toward the screen',
-    push: true,
-    detect: (c, h) => {
-      if (!isFist(h) || h.vz < 2.0 * c.K || h.reach < 0.18 || c.mem[h.side].charged) return null;
-      // two frames of push, no wrist twist (a twist fakes depth change → that's a Drill Shot)
-      const H = c.mem[h.side].hist, prev = H[H.length - 2];
-      if (!prev || prev.vz < 1.0 || Math.abs(h.rollRate) > 3 || Math.abs(h.rollRaw) > 3.5) return null;
-      return {};
-    },
+    id: 'jab', g: 'punch', name: 'Fire Jab', tier: 1, hands: 1, prio: 40, cd: 0.26, cdPerHand: true,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       const p = fireball(g, from, dir, { speed: 34, r: 0.22, blastR: 2.3, power: 9, dmg: 2 });
@@ -91,10 +78,7 @@
     }
   }
   add({
-    id: 'twin', name: 'Twin Strike', tier: 1, hands: 2, prio: 80, cd: 0.7,
-    how: 'Both fists punch together',
-    push: true,
-    detect: (c) => isFist(c.L) && isFist(c.R) && c.L.vz > 1.6 * c.K && c.R.vz > 1.6 * c.K && c.L.reach > 0.12 && c.R.reach > 0.12 ? {} : null,
+    id: 'twin', g: 'twin', name: 'Twin Strike', tier: 1, hands: 2, prio: 80, cd: 0.7,
     cast(g) {
       const a = fireball(g, g.handPos('L'), g.aimDir('L'), { speed: 30, r: 0.25, blastR: 2.3, power: 9, dmg: 2 });
       const b = fireball(g, g.handPos('R'), g.aimDir('R'), { speed: 30, r: 0.25, blastR: 2.3, power: 9, dmg: 2 });
@@ -104,17 +88,7 @@
 
   // 2 Charged Blast: fist pulled back to the chest, held → punch
   add({
-    id: 'charged', name: 'Charged Blast', tier: 1, hands: 1, prio: 70, cd: 1.0,
-    how: 'Fist pulled back to your chest, hold ~1 s (it glows), then punch',
-    track(c, h, mem, dt) {
-      if (!h) { mem.chargeT = 0; mem.charged = false; return; }
-      if (isFist(h) && h.reach < 0.12 && h.speed < 0.7 && Math.abs(h.vz) < 0.8) mem.chargeT = (mem.chargeT || 0) + dt;
-      else if (!isFist(h)) { mem.chargeT = 0; if (mem.charged) mem.lostT = (mem.lostT || 0) + dt; }
-      if (mem.chargeT > 0.85) { mem.charged = true; mem.lostT = 0; }
-      if (mem.lostT > 0.35) { mem.charged = false; mem.lostT = 0; }
-    },
-    push: true,
-    detect: (c, h) => c.mem[h.side].charged && isFist(h) && h.vz > 1.5 * c.K ? {} : null,
+    id: 'charged', g: 'charge', name: 'Charged Blast', tier: 1, hands: 1, prio: 70, cd: 1.0,
     cast(g, ev) {
       const m = g.moves.mem[ev.side]; m.charged = false; m.chargeT = 0;
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
@@ -126,10 +100,7 @@
 
   // 4 Flame Whip: open palm, fast sideways sweep
   add({
-    id: 'whip', name: 'Flame Whip', tier: 1, hands: 1, prio: 30, cd: 0.6,
-    how: 'Open palm, fast sideways wave',
-    detect: (c, h) => isOpen(h) && Math.abs(h.vel.x) > 3.0 * c.K && Math.abs(h.vel.x) > 1.6 * Math.abs(h.vel.y) &&
-      h.palmDir !== 'down' && h.palmDir !== 'up' && h.vz < 1.5 ? { dirX: h.vel.x < 0 ? 1 : -1 } : null,
+    id: 'whip', g: 'swipe', name: 'Flame Whip', tier: 1, hands: 1, prio: 30, cd: 0.6,
     cast(g, ev) {
       const fwd = g.aimDir(null); fwd.y = 0; fwd.normalize();
       const right = new V3(-fwd.z, 0, fwd.x);
@@ -166,17 +137,7 @@
 
   // 5 Fire Shield: open palm toward the screen, held still
   add({
-    id: 'shield', name: 'Fire Shield', tier: 1, hands: 1, prio: 10, cd: 0.4, grace: 0.2,
-    how: 'Open palm facing the screen, held still',
-    track(c, h, mem, dt, side) {
-      // arm out, palm to the screen, still — and only one hand (two palms out is the flamethrower stance)
-      const o = h && c.other(side);
-      const otherToo = o && isOpen(o) && o.palmDir === 'fwd' && o.reach > 0.2;
-      if (h && isOpen(h) && h.palmDir === 'fwd' && h.speed < 1.0 && Math.abs(h.vz) < 1.2 && h.reach > 0.28 && !otherToo) mem.shieldT = (mem.shieldT || 0) + dt;
-      else mem.shieldT = 0;
-    },
-    detect: (c, h) => c.mem[h.side].shieldT > 0.22 ? {} : null,
-    keep: (c, ev) => { const h = ev.h; return !!h && h.present !== false && c.s.hands[ev.side] && isOpen(h) && h.palmN[2] < -0.3 && h.speed < 2.2 && h.vz < 1.6; },
+    id: 'shield', g: 'palm', name: 'Fire Shield', tier: 1, hands: 1, prio: 10, cd: 0.4,
     start(g, ev) { g.shield.on(ev.side); },
     tick(g, ev, dt) { g.shield.side = ev.side; },
     end(g, ev) { g.shield.off(); },
@@ -184,14 +145,7 @@
 
   // 6 Palm Burst: open palm pushed fast
   add({
-    id: 'burst', name: 'Palm Burst', tier: 1, hands: 1, prio: 45, cd: 0.6,
-    how: 'Open palm, pushed fast toward the screen',
-    push: true,
-    detect: (c, h) => {
-      if (!isOpen(h) || h.palmN[2] > -0.35 || h.vz < 2.0 * c.K || h.reach < 0.15) return null;
-      const o = c.other(h.side);
-      return o && isOpen(o) && o.vz > 1.0 ? null : {};     // both palms pushing = getting into Flamethrower
-    },
+    id: 'burst', g: 'push', name: 'Palm Burst', tier: 1, hands: 1, prio: 45, cd: 0.6,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       for (let i = 0; i < 110; i++) {
@@ -211,16 +165,7 @@
 
   // 7 Flamethrower: both palms forward, heels of the hands together, held
   add({
-    id: 'flamethrower', name: 'Flamethrower', tier: 1, hands: 2, prio: 60, cd: 0.4, grace: 0.25,
-    how: 'Both palms forward, heels of your hands together, hold',
-    track(c, h, mem, dt) {
-      const L = c.L, R = c.R, T = c.two;
-      const ok = L && R && T && isOpen(L) && isOpen(R) && L.palmN[2] < -0.3 && R.palmN[2] < -0.3 && T.wristDist < 0.6 && T.dist < 0.8 &&
-        L.speed < 1.5 && R.speed < 1.5;
-      mem.ftT = ok ? (mem.ftT || 0) + dt : 0;
-    },
-    detect: (c) => c.mem.two.ftT > 0.28 ? {} : null,
-    keep: (c) => { const L = c.L, R = c.R, T = c.two; return !!(L && R && T && extAvg(L) > 0.45 && extAvg(R) > 0.45 && T.wristDist < 1.05 && L.palmN[2] < -0.1 && R.palmN[2] < -0.1); },
+    id: 'flamethrower', g: 'stance', name: 'Flamethrower', tier: 1, hands: 2, prio: 60, cd: 0.4,
     start(g, ev) { ev.acc = 0; ev.light = g.fx.light(g.camera.position, ORANGE, 3, 14, 99); },
     tick(g, ev, dt) {
       const from = g.handPos('L').lerp(g.handPos('R'), 0.5), dir = g.aimDir(null);
@@ -243,15 +188,7 @@
 
   // 8 Fire Wall: both palms DOWN, sweep the hands apart
   add({
-    id: 'wall', name: 'Fire Wall', tier: 1, hands: 2, prio: 75, cd: 1.6,
-    how: 'Both palms down, sweep your hands apart sideways',
-    detect: (c) => {
-      const L = c.L, R = c.R, T = c.two;
-      if (!T || !isOpen(L) || !isOpen(R) || L.palmN[1] > -0.4 || R.palmN[1] > -0.4) return null;
-      const start = c.mem.two.hist.filter(o => c.t - o.t < 0.5);
-      const minD = Math.min(...start.map(o => o.dist));
-      return T.distVel > 2.2 * c.K && T.dist > 1.0 && minD < 0.85 ? {} : null;
-    },
+    id: 'wall', g: 'spread', name: 'Fire Wall', tier: 1, hands: 2, prio: 75, cd: 1.6,
     cast(g) {
       const fwd = g.aimDir(null); fwd.y = 0; fwd.normalize();
       const right = new V3(-fwd.z, 0, fwd.x);
@@ -295,14 +232,7 @@
 
   // 9 Eruption: fist, fast uppercut → a pillar bursts from the ground at the aim point
   add({
-    id: 'eruption', name: 'Eruption', tier: 1, hands: 1, prio: 35, cd: 0.8, cdPerHand: true,
-    how: 'Fist, fast uppercut (upward)',
-    detect: (c, h) => {
-      if (!isFist(h) || h.vel.y > -3.0 * c.K || Math.abs(h.vel.x) > Math.abs(h.vel.y) || h.vz > 1.4) return null;
-      const o = c.other(h.side);
-      if (o && isFist(o) && o.vel.y < -1.4 * c.K) return null;    // both rising = winding up a Nova Slam
-      return {};
-    },
+    id: 'eruption', g: 'uppercut', name: 'Eruption', tier: 1, hands: 1, prio: 35, cd: 0.8, cdPerHand: true,
     cast(g, ev) {
       const aim = g.aimPoint(ev.side, 38);
       const at = aim.point.clone(); at.y = g.terrain.surface(at.x, at.z);
@@ -330,14 +260,7 @@
 
   // 10 Nova Slam: both fists raised above the head, slammed down
   add({
-    id: 'nova', name: 'Nova Slam', tier: 1, hands: 2, prio: 90, cd: 2.0,
-    how: 'Both fists raised overhead, slam them down',
-    detect: (c) => {
-      const L = c.L, R = c.R;
-      if (!isFist(L) || !isFist(R) || L.vel.y < 2.8 * c.K || R.vel.y < 2.8 * c.K || L.vz > 1.2 || R.vz > 1.2) return null;
-      const hiL = Math.min(...c.hist('L', 0.7).map(o => o.y)), hiR = Math.min(...c.hist('R', 0.7).map(o => o.y));
-      return hiL < -0.75 && hiR < -0.75 ? {} : null;
-    },
+    id: 'nova', g: 'slam', name: 'Nova Slam', tier: 1, hands: 2, prio: 90, cd: 2.0,
     cast(g) {
       const c = g.player.pos.clone(); c.y += 0.4;
       let t = 0; let r0 = 0; const T = 0.55, RMAX = 10;
@@ -382,22 +305,7 @@
 
   // 11 Meteor: both palms up, raised high, hold (it grows) → throw both hands forward
   add({
-    id: 'meteor', name: 'Meteor', tier: 1, hands: 2, prio: 85, cd: 2.5, grace: 0.5,
-    how: 'Both palms UP raised high, hold (it grows), then throw both hands forward',
-    track(c, h, mem, dt) {
-      const L = c.L, R = c.R;
-      const ok = L && R && extAvg(L) > 0.5 && extAvg(R) > 0.5 && L.palmN[1] > 0.4 && R.palmN[1] > 0.4 && L.rel.y < -0.45 && R.rel.y < -0.45;
-      mem.metT = ok ? (mem.metT || 0) + dt : 0;
-    },
-    detect: (c) => c.mem.two.metT > 0.3 ? {} : null,
-    keep: (c, ev) => {
-      const L = c.L, R = c.R;
-      if (!L || !R) return false;
-      const thrown = (L.vz > 1.2 * c.K && R.vz > 1.2 * c.K) || (L.vel.y > 2.4 * c.K && R.vel.y > 2.4 * c.K) ||
-        (L.palmN[2] < -0.4 && R.palmN[2] < -0.4 && (L.vz > 0.8 || R.vz > 0.8));
-      if (thrown) { ev.thrown = true; return false; }
-      return true;
-    },
+    id: 'meteor', g: 'raise', name: 'Meteor', tier: 1, hands: 2, prio: 85, cd: 2.5,
     start(g, ev) {
       ev.charge = 0;
       ev.core = g.fx.core(HOT, 0.3);
@@ -440,13 +348,7 @@
 
   // 12 Fire Vortex: point, draw 1¼+ circles
   add({
-    id: 'vortex', name: 'Fire Vortex', tier: 1, hands: 1, prio: 50, cd: 3.0,
-    how: 'Point your index finger and draw circles (1–2 turns)',
-    detect: (c, h) => {
-      if (h.pose !== 'point' || Math.abs(h.circle.turns) < 1.2 || h.circle.r < 0.1) return null;
-      const o = c.other(h.side);
-      return o && twoFinger(o) ? null : { spin: Math.sign(h.circle.turns) };
-    },
+    id: 'vortex', g: 'circle', name: 'Fire Vortex', tier: 1, hands: 1, prio: 50, cd: 3.0,
     cast(g, ev) {
       const tr = g.engine.hands[ev.side]; if (tr) tr.trail.length = 0;
       const aim = g.aimPoint(ev.side, 30);
@@ -494,14 +396,7 @@
 
   // 13 Drill Shot: fist + quick wrist roll
   add({
-    id: 'drill', name: 'Drill Shot', tier: 2, hands: 1, prio: 65, cd: 0.9,
-    how: 'Fist held out, quick wrist twist (~90°)',
-    track(c, h, mem, dt) {
-      if (!h || !isFist(h)) { mem.rollAcc = 0; return; }
-      if (Math.abs(h.rollRate) > 3.5) { mem.rollAcc = (mem.rollAcc || 0) + h.rollRate * dt; mem.rollT = c.t; }
-      else if (c.t - (mem.rollT || 0) > 0.25) mem.rollAcc = 0;
-    },
-    detect: (c, h) => isFist(h) && Math.abs(c.mem[h.side].rollAcc || 0) > 1.15 && h.reach > 0.1 && h.vz < 1.5 ? (c.mem[h.side].rollAcc = 0, {}) : null,
+    id: 'drill', g: 'twist', name: 'Drill Shot', tier: 2, hands: 1, prio: 65, cd: 0.9,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       let pierced = 0;
@@ -529,28 +424,9 @@
     },
   });
 
-  // pinch → release moves (14–16) share a tracker
-  function pinchTrack(finger) {
-    return (c, h, mem, dt) => {
-      const k = 'p' + finger;
-      if (!h) { mem[k] = 0; return; }
-      if (h.pinched === finger) { mem[k] = (mem[k] || 0) + dt; mem[k + 'rel'] = 0; }
-      else if (mem[k] > 0.1) { mem[k + 'rel'] = c.t; mem[k] = 0; }
-      else mem[k] = 0;
-    };
-  }
-  const released = (c, h, finger) => {
-    const t = c.mem[h.side]['p' + finger + 'rel'];
-    if (t && c.t - t < 0.45 && h.pinched < 0 && h.ext[finger] > 0.5) { c.mem[h.side]['p' + finger + 'rel'] = 0; return {}; }
-    return null;
-  };
-
   // 14 Flame Darts: index–thumb pinch, then flick open
   add({
-    id: 'darts', name: 'Flame Darts', tier: 1, hands: 1, prio: 55, cd: 0.5,
-    how: 'Pinch index + thumb, then flick your fingers open',
-    track: pinchTrack(0),
-    detect: (c, h) => released(c, h, 0),
+    id: 'darts', g: 'pinch0', name: 'Flame Darts', tier: 1, hands: 1, prio: 55, cd: 0.5,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       const right = new V3(-dir.z, 0, dir.x).normalize();
@@ -568,10 +444,7 @@
 
   // 15 Spark Mine: middle–thumb pinch (finger-snap), release
   add({
-    id: 'mine', name: 'Spark Mine', tier: 2, hands: 1, prio: 54, cd: 0.8,
-    how: 'Pinch middle finger + thumb (like a snap), release',
-    track: pinchTrack(1),
-    detect: (c, h) => released(c, h, 1),
+    id: 'mine', g: 'pinch1', name: 'Spark Mine', tier: 2, hands: 1, prio: 54, cd: 0.8,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       g.combat.shoot({ pos: from, vel: dir.clone().multiplyScalar(32), r: 0.12, color: 0xffe08a, coreR: 0.12, life: 1.5, lightK: 1.5,
@@ -602,10 +475,7 @@
 
   // 16 Fire Disc: ring–thumb pinch, flick → boomerang that cuts trees
   add({
-    id: 'disc', name: 'Fire Disc', tier: 3, hands: 1, prio: 53, cd: 1.1,
-    how: 'Pinch ring finger + thumb, then flick open',
-    track: pinchTrack(2),
-    detect: (c, h) => released(c, h, 2),
+    id: 'disc', g: 'pinch2', name: 'Fire Disc', tier: 3, hands: 1, prio: 53, cd: 1.1,
     cast(g, ev) {
       const dir = g.aimDir(ev.side); dir.y *= 0.5; dir.normalize();
       const right = new V3(-dir.z, 0, dir.x).normalize().multiplyScalar(ev.side === 'L' ? -1 : 1);
@@ -638,9 +508,7 @@
 
   // 17 Ignite: pinky–thumb pinch, held briefly
   add({
-    id: 'ignite', name: 'Ignite', tier: 3, hands: 1, prio: 52, cd: 1.0,
-    how: 'Pinch pinky + thumb and hold a moment',
-    detect: (c, h) => h.pinched === 3 && h.pinchT > 0.25 ? {} : null,
+    id: 'ignite', g: 'pinch3', name: 'Ignite', tier: 3, hands: 1, prio: 52, cd: 1.0,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       const en = target(g, g.camera.position, dir, 0.12, 45);
@@ -665,19 +533,7 @@
 
   // 18 Lightning: two-finger both hands, pull apart (charge) → stab one hand forward
   add({
-    id: 'lightning', name: 'Lightning', tier: 2, hands: 1, prio: 95, cd: 1.6,
-    how: 'Two fingers out on both hands, pull them apart (charge), then stab one forward',
-    track(c, h, mem, dt, side) {
-      if (side !== 'R') return;   // once per frame
-      const T = c.two, m2 = c.mem.two;
-      if (c.L && c.R && T && twoFinger(c.L) && twoFinger(c.R)) {
-        const minD = Math.min(...m2.hist.filter(o => c.t - o.t < 0.6).map(o => o.dist));
-        if (T.distVel > 1.6 * c.K && minD < 0.75 && T.dist > 1.0) m2.boltT = c.t;
-      }
-      m2.bolt = m2.boltT && c.t - m2.boltT < 3.5;
-    },
-    push: true,
-    detect: (c, h) => c.mem.two.bolt && (twoFinger(h) || h.pose === 'point') && h.vz > 1.5 * c.K ? (c.mem.two.boltT = 0, {}) : null,
+    id: 'lightning', g: 'stab', name: 'Lightning', tier: 2, hands: 1, prio: 95, cd: 1.6,
     cast(g, ev) {
       const from = g.handPos(ev.side), dir = g.aimDir(ev.side);
       const chain = [];
@@ -729,16 +585,7 @@
 
   // 19 Jet Jump: both fists thrust down (from chest height); keep them low = hover
   add({
-    id: 'jet', name: 'Jet Jump', tier: 1, hands: 2, prio: 88, cd: 1.2, grace: 0.25,
-    how: 'Both fists thrust down from your chest; keep them low to hover',
-    detect: (c) => {
-      const L = c.L, R = c.R;
-      if (!isFist(L) || !isFist(R) || L.vel.y < 2.4 * c.K || R.vel.y < 2.4 * c.K) return null;
-      if (L.vz > 1.0 || R.vz > 1.0) return null;        // punching forward also drops the hands in the image
-      const hiL = Math.min(...c.hist('L', 0.7).map(o => o.y)), hiR = Math.min(...c.hist('R', 0.7).map(o => o.y));
-      return hiL > -0.7 && hiR > -0.7 ? {} : null;     // started below the head: not a Nova Slam
-    },
-    keep: (c) => !!(c.L && c.R && isFist(c.L) && isFist(c.R) && c.L.rel.y > 0.25 && c.R.rel.y > 0.25),
+    id: 'jet', g: 'thrust', name: 'Jet Jump', tier: 1, hands: 2, prio: 88, cd: 1.2,
     start(g) { g.player.jet(); },
     tick(g, ev, dt) { if (ev.t0 === undefined) ev.t0 = g.time; if (g.time - ev.t0 > 0.35) g.player.hover(dt); },
     end() {},
@@ -746,15 +593,7 @@
 
   // 20 Smother: both palms down, press slowly down
   add({
-    id: 'smother', name: 'Smother', tier: 1, hands: 2, prio: 20, cd: 1.5,
-    how: 'Both palms down, press slowly downward',
-    track(c, h, mem, dt) {
-      const L = c.L, R = c.R, T = c.two;
-      const ok = L && R && T && isOpen(L) && isOpen(R) && L.palmN[1] < -0.45 && R.palmN[1] < -0.45 &&
-        L.vel.y > 0.2 && R.vel.y > 0.2 && L.vel.y < 2.4 * c.K && R.vel.y < 2.4 * c.K && Math.abs(T.distVel) < 1.0;
-      mem.smT = ok ? (mem.smT || 0) + dt : Math.max(0, (mem.smT || 0) - dt * 2);
-    },
-    detect: (c) => c.mem.two.smT > 0.42 ? (c.mem.two.smT = 0, {}) : null,
+    id: 'smother', g: 'press', name: 'Smother', tier: 1, hands: 2, prio: 20, cd: 1.5,
     cast(g) {
       const c = g.player.pos.clone();
       const n = g.combat.smother(c, 17);

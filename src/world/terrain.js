@@ -76,20 +76,21 @@
     // biome colour for a vertex
     color(x, z, h, slope, out) {
       const v = this.n2.n2(x / 40, z / 40) * 0.5 + 0.5;
-      if (h < WATER + 0.6) return out.setRGB(0.91, 0.83, 0.62);           // sand
+      if (h < WATER + 0.6) return out.setRGB(0.93, 0.87, 0.68);           // sand
       if (h > 31 && slope < 0.5) return out.setRGB(0.95, 0.96, 0.98);      // snow caps
-      if (slope > 0.62 || h > 26) return out.setRGB(0.55 + v * 0.06, 0.5 + v * 0.05, 0.46);  // rock
+      if (slope > 0.85 || h > 26) return out.setRGB(0.5 + v * 0.06, 0.48 + v * 0.05, 0.44);  // rock
       // grass: two greens + dry patches
       const dry = ss(0.55, 0.8, this.n3.n2(x / 90, z / 90) * 0.5 + 0.5);
-      out.setRGB(lerp(0.45, 0.36, v), lerp(0.72, 0.6, v), lerp(0.28, 0.24, v));
-      if (dry > 0) out.lerp(new THREE.Color(0.78, 0.72, 0.38), dry * 0.6);
+      // lush meadow greens, a little blue-green in the hollows, sunny yellow-green on top
+      out.setRGB(lerp(0.36, 0.26, v), lerp(0.66, 0.55, v), lerp(0.2, 0.22, v));
+      if (dry > 0) out.lerp(new THREE.Color(0.8, 0.8, 0.4), dry * 0.35);
       return out;
     }
 
     // build mesh + collider data for chunk (cx, cz)
     buildChunk(cx, cz) {
       const N = RES + 1;
-      const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3);
+      const pos = new Float32Array(N * N * 3), col = new Float32Array(N * N * 3), nor = new Float32Array(N * N * 3);
       const ox = cx * CHUNK, oz = cz * CHUNK;
       const c = new THREE.Color();
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -99,6 +100,9 @@
         pos[k] = i * CELL; pos[k + 1] = h; pos[k + 2] = j * CELL;
         const sx = this.hc(ix + 1, iz) - this.hc(ix - 1, iz), sz = this.hc(ix, iz + 1) - this.hc(ix, iz - 1);
         const slope = Math.hypot(sx, sz) / (2 * CELL);
+        // analytic smooth normal from the height grid: seamless across chunks
+        const nl = Math.hypot(sx, 2 * CELL, sz);
+        nor[k] = -sx / nl; nor[k + 1] = 2 * CELL / nl; nor[k + 2] = -sz / nl;
         this.color(ox + i * CELL, oz + j * CELL, h, slope, c).convertSRGBToLinear();
         col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
       }
@@ -110,13 +114,13 @@
         idx[q++] = a; idx[q++] = d; idx[q++] = e;
         idx[q++] = a; idx[q++] = e; idx[q++] = b;
       }
-      // toon look: un-index so each facet is flat
+      // soft painted look: smooth normals across the grid (computed while indexed)
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       const flat = g.toNonIndexed();
-      flat.computeVertexNormals();
       flat.computeBoundingSphere();
       g.dispose();
       return { geo: flat, verts: pos, indices: idx, ox, oz };
