@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bending World</title>
+<style>
+  :root{--el:#ff7a1a}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0d14;font:15px/1.45 system-ui,-apple-system,sans-serif;color:#f4efe6}
+  #stage{position:fixed;inset:0}
+  #stage canvas{display:block}
+  .panel{background:rgba(22,16,12,.62);border:2px solid rgba(255,230,200,.18);border-radius:14px;backdrop-filter:blur(4px)}
+  #el{position:fixed;left:14px;top:14px;z-index:30;display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px}
+  #elIcon{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:var(--el);box-shadow:0 0 18px var(--el);border:3px solid #2a1a10}
+  #elName{font-weight:900;font-size:18px;letter-spacing:.04em;text-transform:uppercase}
+  #hp{width:180px;height:10px;border-radius:6px;background:#2a1a14;border:2px solid #120a06;overflow:hidden;margin-top:4px}
+  #hpFill{height:100%;width:100%;background:linear-gradient(90deg,#ff5a3a,#ffb347)}
+  #fuelBox{width:180px;height:4px;border-radius:3px;background:#2a1a14;margin-top:3px;overflow:hidden;transition:opacity .3s}
+  #fuel{height:100%;background:#ffe08a}
+  #moves{position:fixed;right:12px;top:12px;bottom:46px;width:300px;z-index:30;display:flex;flex-direction:column;padding:0;overflow:hidden}
+  #movesHead{padding:9px 14px;font-weight:800;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid rgba(255,230,200,.12)}
+  #movesHead span{font-weight:400;color:#c9b8a4;font-size:12px}
+  #moves.min{bottom:auto}#moves.min #movesList{display:none}
+  #movesList{overflow:auto;padding:6px 8px 10px;display:flex;flex-direction:column;gap:4px}
+  .mv{display:grid;grid-template-columns:28px 1fr auto;gap:0 6px;padding:5px 8px;border-radius:9px;background:rgba(255,255,255,.04);cursor:pointer;border:1px solid transparent}
+  .mv:hover{border-color:rgba(255,200,150,.3)}
+  .mv .k{grid-row:span 2;font:700 11px ui-monospace,monospace;color:#c9b8a4;align-self:center}
+  .mv b{font-size:13.5px}.mv .t{font-size:11px}
+  .mv .h{grid-column:2/4;font-size:11.5px;color:#d6c6b2}
+  .mv.hit{animation:mvhit .7s ease-out}
+  @keyframes mvhit{0%{background:var(--el);transform:scale(1.04)}100%{background:rgba(255,255,255,.04);transform:scale(1)}}
+  #reticle{position:fixed;left:0;top:0;width:28px;height:28px;z-index:25;pointer-events:none}
+  #reticle::before{content:"";position:absolute;inset:7px;border:2.5px solid rgba(255,240,220,.9);border-radius:50%;box-shadow:0 0 6px rgba(0,0,0,.6)}
+  #reticle::after{content:"";position:absolute;left:12px;top:12px;width:4px;height:4px;border-radius:50%;background:var(--el)}
+  #toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:35;padding:9px 18px;border-radius:999px;background:rgba(22,16,12,.8);border:2px solid rgba(255,230,200,.2);font-weight:700;opacity:0;pointer-events:none;white-space:nowrap}
+  #toast.on{animation:toast 3.2s ease-out}
+  @keyframes toast{0%{opacity:0;transform:translate(-50%,10px)}8%{opacity:1;transform:translate(-50%,0)}80%{opacity:1}100%{opacity:0}}
+  #hurt{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(200,20,20,.85));opacity:0;z-index:20}
+  #stats{position:fixed;left:14px;bottom:10px;z-index:30;font:12px ui-monospace,monospace;color:#f4efe6;text-shadow:0 1px 3px #000;opacity:.85}
+  #walk{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);z-index:30;font-weight:800;text-shadow:0 2px 6px #000}
+  #look{position:fixed;left:50%;bottom:96px;margin-left:-34px;width:68px;height:68px;border-radius:50%;border:3px solid rgba(255,122,217,.8);z-index:30;opacity:0;transition:opacity .15s;display:grid;place-items:center}
+  #look.on{opacity:1}
+  #look::before{content:"🤙";position:absolute;top:-26px;font-size:18px}
+  #lookDot{width:16px;height:16px;border-radius:50%;background:#ff7ad9;box-shadow:0 0 10px #ff7ad9}
+  #ring{position:fixed;inset:0;z-index:45;display:none;align-items:center;justify-content:center;gap:22px;background:radial-gradient(circle,rgba(10,6,4,.55),rgba(10,6,4,.2));flex-wrap:wrap;align-content:center}
+  #ring.on{display:flex}
+  #ring .rt{width:100%;text-align:center;font-weight:800;font-size:18px;text-shadow:0 2px 6px #000;margin-bottom:6px}
+  #ring .re{width:120px;height:120px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(30,22,16,.85);border:4px solid rgba(255,230,200,.2);transition:transform .12s}
+  #ring .re i{font-style:normal;font-size:40px}#ring .re b{font-size:15px}#ring .re span{font-size:11px;color:#c9b8a4}
+  #ring .re.sel{transform:scale(1.15);border-color:#fff;box-shadow:0 0 30px var(--el)}
+  #ring .re.locked{opacity:.55}
+  #intro{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(10,7,5,.6)}
+  #intro .card{max-width:600px;padding:28px 32px;background:rgba(28,20,14,.95);border:3px solid #5a3a22;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  #intro h1{margin:0 0 4px;font-size:34px;letter-spacing:.02em}
+  #intro h1 em{font-style:normal;color:var(--el)}
+  #intro p{color:#e0d2c0;margin:8px 0}
+  #intro ul{margin:6px 0 10px 18px;padding:0;color:#e0d2c0}
+  #intro .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  #intro button{font:inherit;font-weight:800;color:#fff;background:#3a2a1e;border:2px solid #6a4a30;border-radius:11px;padding:10px 16px;cursor:pointer}
+  #intro button.pri{background:var(--el);border-color:#ffb37a;color:#2a1206}
+  #intro .small{font-size:12px;color:#b9a892}
+  #msg{color:#ffb4a8;margin-top:10px}
+  #menuBtn{position:fixed;left:14px;top:84px;z-index:30;font:inherit;font-size:12px;color:#f4efe6;background:rgba(22,16,12,.62);border:1px solid rgba(255,230,200,.2);border-radius:8px;padding:4px 10px;cursor:pointer}
+  #loading{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:#0b0d14;font-weight:800;font-size:20px}
+  .ghud{top:auto!important;bottom:40px;left:14px!important}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hurt"></div>
+<div id="el" class="panel"><div id="elIcon">🔥</div><div><div id="elName">Fire</div><div id="hp"><div id="hpFill"></div></div><div id="fuelBox"><div id="fuel"></div></div></div></div>
+<button id="menuBtn">☰ Menu</button>
+<div id="moves" class="panel"><div id="movesHead">Moves <span>M hide · C re-centre lean · click to cast</span></div><div id="movesList"></div></div>
+<div id="reticle"></div>
+<div id="look"><div id="lookDot"></div></div>
+<div id="walk"></div>
+<div id="toast"></div>
+<div id="ring"></div>
+<div id="stats"></div>
+<div id="loading">Raising the world…</div>
+<div id="intro"><div class="card">
+  <h1>Bending <em>World</em></h1>
+  <p>Bend fire with your hands. Your webcam tracks both hands and your upper body — the video never leaves this computer.</p>
+  <ul>
+    <li><b>Lean toward the screen</b> to walk (more = run), lean back to step back, lean sideways to strafe.</li>
+    <li><b>🤙 with either hand</b> = look joystick — move that hand left/right/up/down.</li>
+    <li><b>Prayer hands</b> (hold) = element ring. Fire now; water, earth and air come later.</li>
+    <li>20 fire moves — see the list on the right. <b>H</b> shows the skeleton.</li>
+  </ul>
+  <div class="btns">
+    <button class="pri" id="startBtn">Start webcam</button>
+    <button id="practiceBtn">Practice all 20 moves</button>
+    <button id="calBtn">Recalibrate</button>
+    <button id="keysBtn">Keyboard only</button>
+    <button id="newBtn">New world</button>
+  </div>
+  <div class="small" style="margin-top:10px">World seed <b id="seedLbl"></b> · add <code>?seed=N</code> to replay one · <code>?sim=1</code> uses a simulated camera.</div>
+  <div id="msg"></div>
+</div></div>
+<script>window.GAME = window.GAME || {};</script>
+<script type="module">
+  import RAPIER from 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js';
+  await RAPIER.init();
+  window.RAPIER = RAPIER;
+  window.dispatchEvent(new Event('rapier-ready'));
+</script>
+<script src="lib/three.min.js"></script>
+<script src="src/postfx.js"></script>
+<script src="src/gesture/core.js"></script>
+<script src="src/gesture/sim.js"></script>
+<script src="src/gesture/hud.js"></script>
+<script src="src/gesture/hands3d.js"></script>
+<script src="src/gesture/calibrate.js"></script>
+<script src="src/gesture/telemetry.js"></script>
+<script src="src/world/noise.js"></script>
+<script src="src/world/terrain.js"></script>
+<script src="src/physics.js"></script>
+<script src="src/world/chunks.js"></script>
+<script src="src/fx/fx.js"></script>
+<script src="src/combat.js"></script>
+<script src="src/enemies.js"></script>
+<script src="src/player.js"></script>
+<script src="src/moves/system.js"></script>
+<script src="src/moves/fire.js"></script>
+<script src="src/ui.js"></script>
+<script src="src/main.js"></script>
+<script type="module" src="src/gesture/tracker.mjs"></script>
+</body>
+</html>

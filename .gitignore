@@ -1,0 +1,7 @@
+.DS_Store
+*.log
+node_modules/
+.claude/
+.shots/
+.telemetry/
+tools/__pycache__/
