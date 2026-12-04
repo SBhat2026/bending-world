@@ -19,7 +19,7 @@
       this.built = el;
       const keyOf = (i) => (i < 10 ? String((i + 1) % 10) : '⇧' + ((i - 9) % 10));
       const order = GAME.GESTURE_ORDER;
-      $('movesList').innerHTML = el.moves.slice().sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g)).map((m, i) =>
+      $('movesList').innerHTML = (this.g.moves.rightOnly ? el.soloMoves : el.moves).slice().sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g)).map((m, i) =>
         `<div class="mv" data-id="${m.id}" title="Click (or key ${keyOf(i)}) to cast without the camera">
           <span class="k">${keyOf(i)}</span><b>${m.name}</b><span class="t">${m.gesture}</span><span class="h">${m.how}</span></div>`).join('');
       $('movesList').querySelectorAll('.mv').forEach(d => d.addEventListener('click', () => this.g.castById(d.dataset.id)));

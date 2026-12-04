@@ -15,9 +15,9 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const REPS = 4;
   const SHAPE_TXT = {
-    relaxed: ['🤲', 'Relaxed', 'Let your hands go loose and natural — the way they rest between moves.'],
+    relaxed: ['🤲', 'Relaxed', 'Let the fingers bend gently, with the thumb resting away from the fingertips.'],
     open: ['🖐', 'Open', 'Fingers straight and spread.'],
-    fist: ['✊', 'Fist', 'A firm closed fist.'],
+    fist: ['✊', 'Fist', 'Curl all four fingers fully into your palm and rest the thumb across them.'],
     point: ['☝️', 'Point', 'Index finger out, the rest curled.'],
     two: ['✌️', 'Two fingers', 'Index + middle out, the rest curled.'],
     pinch0: ['👌', 'Index pinch', 'Thumb tip on your INDEX fingertip, other fingers out.'],
@@ -110,18 +110,18 @@
     steps.push({ id: 'report', sec: 'tune', kind: 'report', title: 'Your setup' });
 
     // recordings
-    const rec = opts.rec || { frames: [], windows: [], gaze: [], shapes: [] };
+    const rec = opts.rec || { frames: [], windows: [], gaze: [], shapes: [], rightOnly: !!opts.rightOnly };
     let recording = false;
     const origProcess = engine.process;
     engine.process = function (raw) {
-      if (recording) rec.frames.push(Object.assign({}, raw, { face: null }));
+      if (recording) rec.frames.push(Object.assign({}, raw, { face: null, modifier: !!opts.getModifier?.() }));
       return origProcess.call(engine, raw);
     };
     // live recognizer, for feedback while recording
     const live = new GAME.MoveSystem(engine);
     live.setElement(GAME.Elements.list.find(e => e.unlocked !== false && e.moves.length).id);
     live.sens = (work.gestures && work.gestures.sens) || {};
-    live.noRing = true; live.dry = true;
+    live.noRing = true; live.dry = true; live.rightOnly = rec.rightOnly;
     const head = new GAME.HeadControl();
 
     let si = -1, S = null;            // S = per-step state
@@ -159,6 +159,7 @@
     function next() {
       const prev = steps[si];
       if (prev && prev.kind === undefined && prev.finish && S && S.samples && S.samples.length) prev.finish(S.samples, work);
+      if (prev?.kind === 'shape' && !steps.slice(si + 1).some(s => s.kind === 'shape')) trainShapes();
       if (prev) engine.setCalib(work);
       si++;
       dot.style.display = 'none'; gdot.style.display = 'none'; $('.trn-big').innerHTML = ''; $('.trn-live').innerHTML = ''; $('.trn-actions').innerHTML = '';
@@ -174,11 +175,11 @@
         if (!work.gaze) { next(); return; }
       } else if (st.kind === 'shape') {
         const [e, n, txt] = SHAPE_TXT[st.cls];
-        show(`Hand shapes · ${st.pass + 1}/2`, `${e} ${n}`, txt + '<br><span class="trn-dim">Both hands. Keep the shape and slowly turn and move your hands around.</span>');
+        show(`Hand shapes · ${st.pass + 1}/2`, `${e} ${n}`, txt + '<br><span class="trn-dim">Hold the requested shape still until the sample bar fills.</span>');
       } else if (st.kind === 'gesture') {
-        const gs = GAME.GESTURE_BY_ID[st.gid];
+        const gs = live.moves.find(m => m.g === st.gid);
         const n = GAME.GESTURE_ORDER.indexOf(st.gid) + 1;
-        show(`Moves · ${n}/20`, gs.name, gs.how + '.<br><span class="trn-dim">Keep your hands relaxed until GO, then do the move at your normal speed · ' + spellsFor(st.gid) + '</span>');
+        show(`Moves · ${n}/20`, gs.gesture, gs.how + '.<br><span class="trn-dim">Keep your hands relaxed until GO, then do the move at your normal speed · ' + spellsFor(st.gid) + '</span>');
         S.phase = 'intro'; S.rep = 0; S.hits = 0; S.pt = 0;
         for (const w of rec.windows) if (w.g === st.gid) w.g = 'ignore';      // re-recording replaces old reps
         recording = true;
@@ -268,30 +269,47 @@
 
     function shapeStep(st, state, dt) {
       S.t += dt;
-      bar(S.t / st.dur);
-      const hs = ['L', 'R'].map(s => state.hands[s]).filter(Boolean);
-      // skip the first second (people are still forming the shape) and fast-moving frames (blurred landmarks)
-      if (S.t > 1.0) for (const h of hs) if (h.world && !(h.speed > 1.0)) rec.shapes.push({ f: G.shapeFeatures(h.world), y: st.cls, pass: st.passId ?? st.pass, ext: h.ext.slice() });
-      $('.trn-live').innerHTML = hs.length ? `<span class="good">${hs.length === 2 ? 'Both hands ✓' : 'One hand — show both if you can'}</span>` : '<span class="bad">Show your hands</span>';
-      if (S.t >= st.dur) {
-        // the last shape step: train the classifier, use it from now on
-        const lastShape = !steps.slice(si + 1).some(s => s.kind === 'shape');
-        if (lastShape) trainShapes();
+      const hands = (rec.rightOnly ? ['R'] : ['L', 'R']).map(side => state.hands[side]);
+      let correct = false;
+      for (const hand of hands) {
+        if (!hand || hand.stale || hand.speed > 1 || S.t <= 0.85) continue;
+        const f = G.shapeFeatures(hand.world);
+        const ev = G.shapeEvidence(f);
+        // steady frames feed the personal fist/open cut-offs (minus frames that are
+        // plainly the opposite shape: still opening the hand, wrong hand…)
+        if (!(st.cls === 'fist' && ev.open) && !(st.cls === 'open' && ev.fist)) ((rec.shapeAvg ||= {})[st.cls] ||= []).push(G.avgReach(f));
+        // a loosely curled "relaxed" hand can look like a weak fist by the default
+        // cut-off: accept it here, the personal cut-off sorts it out afterwards
+        const fits = G.shapeMatches(st.cls, ev) || (st.cls === 'relaxed' && !ev.open && !ev.point && !ev.two && ev.pinch < 0 && ev.avg > 0.85);
+        if (!fits) continue;
+        rec.shapes.push({ f, y: st.cls, pass: st.passId ?? st.pass, ext: hand.ext.slice() });
+        correct = true;
+      }
+      S.validTime = (S.validTime || 0) + (correct ? dt : 0);
+      const target = rec.rightOnly ? 1.35 : 2;
+      bar(S.validTime / target);
+      const hand = hands[0];
+      $('.trn-live').textContent = !hands.some(h => h && !h.stale) ? 'Show your hand to the camera' :
+        correct ? 'Capturing' : 'Hold the requested shape' + (hand?.shape ? ' · reading ' + (SHAPE_NAMES[hand.shape] || hand.shape) : '');
+      if (S.validTime >= target || (!rec.rightOnly && S.t >= st.dur)) {
         next();
       }
     }
     function trainShapes() {
-      if (rec.shapes.length < 60) return;
+      if (!rec.shapes.length) return;
+      work.shapeCuts = G.shapeCuts(rec.shapeAvg || {});
       const m = new G.ShapeModel();
-      const r = m.fit(rec.shapes);
-      work.shapes = m.toJSON();
+      const r = m.fit(rec.shapes, 140, work.shapeCuts);
+      if (m.trained) work.shapes = m.toJSON();
+      r.cuts = work.shapeCuts;
       engine.setCalib(work);
       api.shapeResult = r;
     }
 
     function gestureStep(st, state, dt) {
-      const gs = GAME.GESTURE_BY_ID[st.gid];
+      const gs = live.moves.find(m => m.g === st.gid);
       S.pt += dt;
+      live.modifier = !!opts.getModifier?.();
       live.update(state, dt);
       const evs = live.drain();
       const fired = evs.some(e => e.move.g === st.gid);
@@ -316,7 +334,12 @@
           S.phase = 'ready';
         }
       }
-      const h = state.hands.R || state.hands.L;
+      const h = rec.rightOnly ? state.hands.R : state.hands.R || state.hands.L;
+      if (rec.rightOnly) {
+        const label = h && !h.stale ? SHAPE_NAMES[h.shape] || h.pose : 'Right hand out of view';
+        $('.trn-live').textContent = label + ' · ' + (S.hits + (S.phase === 'go' && S.hit ? 1 : 0)) + '/' + REPS + ' caught';
+        return;
+      }
       $('.trn-live').innerHTML = h ? `<span class="trn-dim">R <b>${state.hands.R ? (state.hands.R.shape || state.hands.R.pose) : '–'}</b> · L <b>${state.hands.L ? (state.hands.L.shape || state.hands.L.pose) : '–'}</b> · live hits ${S.hits + (S.phase === 'go' && S.hit ? 1 : 0)}/${REPS}</span>` : '<span class="bad">Show your hands</span>';
     }
 
@@ -327,7 +350,7 @@
       const progress = (k, txt) => { bar(k); big.innerHTML = `<span class="trn-dim">${txt}</span>`; };
       try {
         const res = await GAME.tuneGestures(rec, work, progress);
-        work.gestures = { sens: res.sens, report: res.report, at: Date.now() };
+        work.gestures = { sens: res.sens, report: res.report, rightOnly: rec.rightOnly, at: Date.now() };
         api.tuneResult = res;
       } catch (e) { console.error('[tune]', e); $('.trn-live').innerHTML = '<div class="bad">Tuning failed: ' + e.message + '</div>'; }
       engine.setCalib(work);
@@ -340,22 +363,25 @@
       // dev server only: keep a copy of the raw landmark recording (no video) for offline tuning
       if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !(tracker && tracker.deviceId === 'sim') && rec.frames.length > 300)
         fetch('/upload', { method: 'POST', body: JSON.stringify({ rec, work, at: Date.now() }) }).catch(() => {});
-      const gr = work.gestures && work.gestures.report;
+      const gr = secs.includes('tune') && work.gestures?.report;
       const sr = api.shapeResult || (work.shapes ? { acc: work.shapes.acc } : null);
       let html = '<div class="trn-rep">';
+      if (secs.includes('shapes') && !api.shapeResult) html += '<p>No stable hand shapes were captured. Keep your right hand fully in frame and repeat calibration.</p>';
       html += `<div>Hand shapes: <b>${sr && sr.acc !== null ? (sr.acc * 100).toFixed(0) + '%' : '—'}</b> (tested on the pass it didn't learn from)</div>`;
       const pc = (sr && sr.perClass) || (work.shapes && work.shapes.perClass) || {};
       const conf = (sr && sr.confusion) || (work.shapes && work.shapes.confusion) || {};
-      const weakShapes = Object.keys(pc).filter(c => c !== 'relaxed' && pc[c] !== null && pc[c] < 0.75);
+      const weakShapes = secs.includes('shapes') ? G.SHAPES.filter(c =>
+        !rec.shapes.some(s => s.y === c && s.pass % 2 === 0) ||
+        !rec.shapes.some(s => s.y === c && s.pass % 2 === 1) || pc[c] < 0.75) : [];
       api.weakShapes = weakShapes;
-      if (Object.keys(pc).length) {
-        html += '<div class="trn-shapes">' + G.SHAPES.filter(c => pc[c] !== undefined).map(c => {
+      if (Object.keys(pc).length || weakShapes.length) {
+        html += '<div class="trn-shapes">' + G.SHAPES.filter(c => pc[c] !== undefined || weakShapes.includes(c)).map(c => {
           const row = conf[c] || {}; const worst = Object.entries(row).filter(([k]) => k !== c).sort((a, b) => b[1] - a[1])[0];
           const bad = weakShapes.includes(c);
-          return `<span class="${bad ? 'bad' : 'good'}" title="${worst ? 'mostly confused with ' + worst[0] : ''}">${SHAPE_NAMES[c] || c} ${pc[c] === null ? '—' : Math.round(pc[c] * 100) + '%'}${bad && worst ? ' → ' + (SHAPE_NAMES[worst[0]] || worst[0]) : ''}</span>`;
+          return `<span class="${bad ? 'bad' : 'good'}" title="${worst ? 'mostly confused with ' + worst[0] : ''}">${SHAPE_NAMES[c] || c} ${pc[c] == null ? '—' : Math.round(pc[c] * 100) + '%'}${bad && worst ? ' → ' + (SHAPE_NAMES[worst[0]] || worst[0]) : ''}</span>`;
         }).join(' · ') + '</div>';
       }
-      html += `<div>Gaze: <b>${work.gazeErr ? '~' + (work.gazeErr * 30).toFixed(1) + '°' : work.gaze ? 'trained' : '—'}</b></div>`;
+      if (!rec.rightOnly) html += `<div>Gaze: <b>${work.gazeErr ? '~' + (work.gazeErr * 30).toFixed(1) + '°' : work.gaze ? 'trained' : '—'}</b></div>`;
       const weak = [];
       if (gr) {
         // two side-by-side tables (10 gestures each) so the whole report fits
@@ -367,7 +393,7 @@
             const r = gr[id];
             const ok = r.hits >= Math.max(1, r.reps - 1) && !r.conf.length;
             if (!ok) weak.push(id);
-            html += `<tr class="${ok ? '' : 'weak'}"><td>${GAME.GESTURE_BY_ID[id].name}</td><td>${r.hits}/${r.reps}</td><td>${r.sens.toFixed(2)}×</td><td>${r.conf.map(c => (GAME.GESTURE_BY_ID[c] || { name: c }).name).join(', ') || '—'}</td></tr>`;
+            html += `<tr class="${ok ? '' : 'weak'}"><td>${live.moves.find(m => m.g === id).gesture}</td><td>${r.hits}/${r.reps}</td><td>${r.sens.toFixed(2)}×</td><td>${r.conf.map(c => (GAME.GESTURE_BY_ID[c] || { name: c }).name).join(', ') || '—'}</td></tr>`;
           }
           html += '</table>';
         }
@@ -397,11 +423,14 @@
       const more = [];
       if (shapes && shapes.length) {
         rec.shapes = rec.shapes.filter(x => !shapes.includes(x.y));
+        if (rec.shapeAvg) for (const c of shapes) delete rec.shapeAvg[c];
         api.redoN = (api.redoN || 0) + 1;
         more.push(...shapeSteps(shapes, 2 * api.redoN));
       }
       if (ids && ids.length) more.push(...gestureSteps(ids));
-      steps = steps.slice(0, si + 1).concat(more, [{ id: 'tune', sec: 'tune', kind: 'tune', title: 'Tuning to you…' }, { id: 'report', sec: 'tune', kind: 'report', title: 'Your setup' }]);
+      if (rec.frames.length) more.push({ id: 'tune', sec: 'tune', kind: 'tune', title: 'Tuning to you…' });
+      more.push({ id: 'report', sec: 'tune', kind: 'report', title: 'Your setup' });
+      steps = steps.slice(0, si + 1).concat(more);
       api.steps = steps;
       next();
     }
@@ -448,7 +477,7 @@
 
     (async () => {
       if (tracker && tracker.status !== 'running') {
-        show('Setup', 'Starting the camera…', 'Loading hand, body and face tracking (first time takes a few seconds).');
+        show('Setup', 'Starting the camera…', 'Loading camera tracking. The first start takes a few seconds.');
         await tracker.start(work.deviceId || undefined);
         if (tracker.status !== 'running' && work.deviceId) await tracker.start();
         if (tracker.status !== 'running') { show('Camera', 'Camera unavailable', tracker.error || ''); $('.trn-actions').innerHTML = '<button data-a="cancel">Back</button>'; return; }
@@ -468,10 +497,12 @@
     const prevLast = G.lastEngine;
     const eng = new G.Engine();
     G.lastEngine = prevLast;
+    eng.keyboardMode = !!rec.rightOnly;
     eng.setCalib(work);
     const states = [];
     for (let i = 0; i < rec.frames.length; i++) {
-      states.push(eng.process(rec.frames[i]));
+      const raw = rec.frames[i];
+      states.push({ ...eng.process(raw), modifier: raw.modifier });
       if (i % 600 === 0) { progress(0.15 * i / rec.frames.length, 'Re-reading your recording…'); await yieldUI(); }
     }
     const el = GAME.Elements.list.find(e => e.unlocked !== false && e.moves.length === 20);
@@ -479,10 +510,12 @@
     const stub = { state: null, motionK: () => eng.motionK() };
     const run = (sens, only) => {
       const sys = new GAME.MoveSystem(stub);
+      sys.rightOnly = !!rec.rightOnly;
       sys.setElement(el.id); sys.dry = true; sys.noRing = true; sys.sens = sens; sys.only = only || null;
       const fires = [];
       for (const st of states) {
         stub.state = st;
+        sys.modifier = st.modifier;
         sys.update(st, st.dt);
         for (const ev of sys.drain()) fires.push({ g: ev.move.g, t: st.t });
       }
@@ -503,7 +536,7 @@
       return { hits, reps: own.length, fp };
     };
     const ids = GAME.GESTURE_ORDER.filter(id => wins.some(w => w.g === id));
-    const base = Object.assign({}, (work.gestures && work.gestures.sens) || {});
+    const base = { ...(!!work.gestures?.rightOnly === !!rec.rightOnly ? work.gestures?.sens : {}) };
     const sens = Object.assign({}, base);
     const table = {};
     for (let i = 0; i < ids.length; i++) {
@@ -542,13 +575,14 @@
       }
       if (!changed) break;
     }
+    fires = run(sens, null);
     // report
     const report = {};
     for (const gid of ids) {
       const s = score(fires, gid);
       const own = wins.filter(w => w.g === gid);
       const conf = new Set();
-      for (const f of fires) if (f.g !== gid && own.some(w => inWin(f, w))) conf.add(GAME.GESTURE_BY_ID[f.g].name);
+      for (const f of fires) if (f.g !== gid && own.some(w => inWin(f, w))) conf.add((rec.rightOnly ? el.soloMoves : el.moves).find(m => m.g === f.g).gesture);
       report[gid] = { hits: s.hits, reps: s.reps, fp: s.fp, sens: sens[gid], conf: [...conf] };
     }
     const idleW = wins.filter(w => w.g === 'idle');

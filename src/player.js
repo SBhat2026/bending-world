@@ -1,5 +1,5 @@
 // First-person player: Rapier kinematic character (capsule + controller, auto
-// step-up), head-driven locomotion + turning (HeadControl), jets/hover, health.
+// step-up), keyboard locomotion, keyboard or mouse turning, and spell movement.
 (function () {
   const GAME = window.GAME;
   const V3 = THREE.Vector3;
@@ -76,40 +76,35 @@
       if (this.hp <= 0) { this.dead = true; this.deadT = 0; g.toast('Knocked out — respawning…'); }
     }
 
-    recenter() { if (this.g.head) this.g.head.recenter(); }
-
-    update(dt, head) {
+    update(dt) {
       const g = this.g;
       if (this.dead) {
         this.deadT += dt;
         if (this.deadT > 2.5) { this.dead = false; this.hp = this.maxHp; this.hurtFlash = 0; }
         return;
       }
-      // head: lean = walk/strafe, turn = look (HeadControl); keys + mouse as fallback
-      const on = head && head.present;
-      this.lean.walk = on ? head.walk : 0; this.lean.strafe = on ? head.strafe : 0;
-      this.yaw += (on ? head.yawRate : 0) * dt;
-      this.pitch += (on ? head.pitchRate : 0) * dt;
       const k = this.keys;
-      this.yaw += ((k.ArrowLeft ? 1 : 0) - (k.ArrowRight ? 1 : 0)) * 2.2 * dt;
-      this.pitch += ((k.ArrowUp ? 1 : 0) - (k.ArrowDown ? 1 : 0)) * 1.2 * dt;
-      this.yaw -= this.mouse.dx * 0.0035; this.pitch -= this.mouse.dy * 0.0035;
+      this.yaw += ((k.KeyQ || k.ArrowLeft ? 1 : 0) - (k.KeyE || k.ArrowRight ? 1 : 0)) * 1.75 * dt;
+      this.pitch += ((k.KeyZ || k.ArrowUp ? 1 : 0) - (k.KeyX || k.ArrowDown ? 1 : 0)) * dt;
+      this.yaw -= this.mouse.dx * 0.0035;
+      this.pitch -= this.mouse.dy * 0.0035;
       this.mouse.dx = this.mouse.dy = 0;
-      if (!(on && Math.abs(head.pitchRate) > 0.01) && !k.ArrowUp && !k.ArrowDown) this.pitch += (-0.04 - this.pitch) * Math.min(1, dt * 0.4);
       this.pitch = clamp(this.pitch, -1.0, 0.9);
 
       // move intent
-      let fwd = this.lean.walk + ((k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0));
-      let side = this.lean.strafe + ((k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0));
-      fwd = clamp(fwd, -1, 1.35); side = clamp(side, -1, 1);
+      const fwd = this.lean.walk = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0);
+      const side = this.lean.strafe = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
       const inWater = this.pos.y < g.terrain.WATER - 0.4;
       const speed = (k.ShiftLeft ? 8.5 : 5.2) * (inWater ? 0.5 : 1);
       const f = new V3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), r = new V3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      const want = f.multiplyScalar(fwd * speed).addScaledVector(r, side * speed * 0.8);
+      const want = f.multiplyScalar(fwd).addScaledVector(r, side);
+      if (want.lengthSq() > 1) want.normalize();
+      want.multiplyScalar(speed);
       const acc = this.onGround ? 10 : 2.5;
       this.vel.x += (want.x - this.vel.x) * Math.min(1, dt * acc);
       this.vel.z += (want.z - this.vel.z) * Math.min(1, dt * acc);
-      if (k.Space && this.onGround) this.jet();
+      if (k.Space && !this.jumpHeld && this.onGround) this.vel.y = 7.2;
+      this.jumpHeld = !!k.Space;
       // gravity / water
       this.vel.y -= 22 * dt;
       if (this.pos.y < g.terrain.WATER - 1.25) this.vel.y = Math.max(this.vel.y, 2.4);

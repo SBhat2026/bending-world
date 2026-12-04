@@ -30,40 +30,75 @@
     for (const i of [5, 9, 17]) f[k++] = dist(w[4], w[i]) / ps;              // 3 thumb→knuckles
     return f;
   };
-  // Plausibility rules per class, on the calibrated finger extensions (0 fist … 1
-  // open) and the thumb→fingertip distances (features 19–22). Returns the
-  // samples worth learning from; also prunes far outliers within each class.
-  G.cleanShapeSamples = function (samples) {
-    const ok = {
-      relaxed: () => true,
-      open: (s, e) => e.avg > 0.55,
-      fist: (s, e) => e.avg < 0.45 && e.x[0] < 0.6,
-      point: (s, e) => e.x[0] > 0.45 && e.x[0] - (e.x[1] + e.x[2] + e.x[3]) / 3 > 0.25,
-      two: (s, e) => e.x[0] > 0.45 && e.x[1] > 0.45 && (e.x[2] + e.x[3]) / 2 < Math.min(e.x[0], e.x[1]) - 0.2,
-    };
-    const pinchOk = (n) => (s) => { const d = [19, 20, 21, 22].map(i => s.f[i]); const m = Math.min(...d); return d[n] === m && d[n] < 0.9; };
-    for (let n = 0; n < 4; n++) ok['pinch' + n] = pinchOk(n);
+  // Finger reach relative to palm length and to the other fingers. Strong
+  // evidence comes from the whole hand, since a single fingertip can jitter.
+  // cuts: personal average-finger-reach thresholds from calibration
+  // ({fist, open}); people's "relaxed" hands differ a lot (loose curl ↔ nearly open).
+  G.shapeEvidence = function (f, cuts) {
+    const fistCut = (cuts && cuts.fist) || 1.04, openCut = (cuts && cuts.open) || 1.46;
+    const index = f[24], middle = f[25], ring = f[26], pinky = f[27];
+    const avg = (index + middle + ring + pinky) / 4;
+    const point = index > 1.38 && Math.max(middle, ring, pinky) < 1.15 &&
+      index - middle > 0.36;
+    const two = Math.min(index, middle) > 1.23 &&
+      Math.min(index, middle) - (ring + pinky) / 2 > 0.28;
+    const folds = f[4] + f[7] + f[10] + f[13];
+    const fist = avg < fistCut && Math.max(index, middle, ring, pinky) < fistCut + 0.16 && folds > 4.05;
+    const open = avg > openCut && Math.min(index, middle, ring, pinky) > Math.min(1.2, openCut - 0.2) &&
+      (f[4] + f[7] + f[10] + f[13]) + 0.65 * (f[3] + f[6] + f[9] + f[12]) < 2.85 &&
+      Math.min(f[19], f[20], f[21], f[22]) > 0.53;
+    const tips = [f[19], f[20], f[21], f[22]];
+    const order = [0, 1, 2, 3].sort((a, b) => tips[a] - tips[b]);
+    const [near, next] = order;
+    const support = [index, middle, ring, pinky].filter((reach, i) => i !== near && reach > 1.25).length;
+    const pinch = !fist && !point && support >= 2 && tips[near] < (two ? 0.36 : 0.55) &&
+      tips[next] - tips[near] > 0.12 ? near : -1;
+    return { open, fist, point, two, pinch, tips, near, avg, support };
+  };
+  G.shapeMatches = function (label, e) {
+    if (label === 'relaxed') return !(e.open || e.fist || e.point || e.two || e.pinch >= 0);
+    if (label.startsWith('pinch')) {
+      const finger = +label.slice(-1);
+      return !e.open && !e.fist && !e.point && (!e.two || e.tips[finger] < 0.45) && e.tips[finger] < 0.72 &&
+        e.tips[finger] <= e.tips[e.near] + 0.08;
+    }
+    return !!e[label];
+  };
+  G.resolveShape = function (e, label, confidence) {
+    if (e.fist) return 'fist';
+    if (e.point) return 'point';
+    if (e.pinch >= 0) return 'pinch' + e.pinch;
+    if (e.open) return 'open';
+    if (e.two) return 'two';
+    if (confidence >= 0.68 && e.support >= 1 && e.tips[+label.slice(-1)] < 0.64 && label.startsWith('pinch') && G.shapeMatches(label, e)) return label;
+    return 'relaxed';
+  };
+
+  // Personal fist/open cut-offs: halfway between this player's medians of the
+  // average finger reach for relaxed and fist (and relaxed and open). Falls back
+  // to the defaults when the classes overlap (the player didn't change shape).
+  G.shapeCuts = function (avgByClass) {
+    const q = (a, p) => { if (!a || a.length < 8) return null; const v = a.slice().sort((x, y) => x - y); return v[Math.floor(p * (v.length - 1))]; };
+    const r = q(avgByClass.relaxed, 0.5), f = q(avgByClass.fist, 0.5), o = q(avgByClass.open, 0.5);
+    // the fist cut sits between the fist and the tightest relaxed frames (20th percentile)
+    const rLo = q(avgByClass.relaxed, 0.2);
+    const cuts = {};
+    if (rLo !== null && f !== null && rLo - f > 0.12) cuts.fist = Math.min(1.25, Math.max(0.82, (rLo + f) / 2));
+    // …and never above the player's own lower open frames (open must stay easy)
+    if (r !== null && o !== null && o - r > 0.12) cuts.open = Math.min(1.7, Math.max(1.3, Math.min((r + o) / 2, q(avgByClass.open, 0.15) - 0.03)));
+    return cuts;
+  };
+  G.avgReach = (f) => (f[24] + f[25] + f[26] + f[27]) / 4;
+
+  // Reject mislabeled captures before fitting kNN.
+  G.cleanShapeSamples = function (samples, cuts) {
     const by = {}, dropped = {};
-    for (const s of samples) (by[s.y] = by[s.y] || []).push(s);
+    for (const sample of samples) (by[sample.y] ||= []).push(sample);
     const out = [];
-    for (const c in by) {
-      const a = by[c];
-      const rule = ok[c] || (() => true);
-      let good = a.filter(s => { if (!s.ext) return true; const x = s.ext; return rule(s, { x, avg: (x[0] + x[1] + x[2] + x[3]) / 4 }); });
-      if (good.length < a.length * 0.3 || good.length < 12) good = a;      // this player's version of the shape: trust the recording
-      // outliers: far from the class median (robust, per feature scale)
-      const med = [], mad = [];
-      for (let i = 0; i < NF; i++) {
-        const v = good.map(s => s.f[i]).sort((p, q) => p - q);
-        med[i] = v[v.length >> 1];
-        const dv = v.map(x => Math.abs(x - med[i])).sort((p, q) => p - q);
-        mad[i] = dv[dv.length >> 1] + 0.05;
-      }
-      const dist = good.map(s => { let d = 0; for (let i = 0; i < NF; i++) d += ((s.f[i] - med[i]) / mad[i]) ** 2; return Math.sqrt(d); });
-      const sd = dist.slice().sort((p, q) => p - q), cut = sd[Math.floor(sd.length * 0.5)] * 2.2;
-      const kept = good.filter((s, i) => dist[i] <= cut);
-      dropped[c] = a.length - kept.length;
-      out.push(...kept);
+    for (const label of Object.keys(by)) {
+      const valid = by[label].filter(s => G.shapeMatches(label, G.shapeEvidence(s.f, cuts)));
+      dropped[label] = by[label].length - valid.length;
+      out.push(...valid);
     }
     return { samples: out, dropped };
   };
@@ -84,12 +119,9 @@
     get trained() { return this.X.length > 20 && !!this.mean; }
     _norm(f) { const o = new Float32Array(NF); for (let i = 0; i < NF; i++) o[i] = (f[i] - this.mean[i]) / this.std[i]; return o; }
     // samples: [{f: Float32Array, y: label}]
-    fit(samples, perClass = 140) {
-      // 1) sanity: drop frames that plainly contradict the asked-for shape
-      //    (a fist "open" sample, a pinch where another finger is closest to the
-      //    thumb…) — unless that would throw away most of a class, in which case
-      //    this player's shape just looks different and we keep it as recorded.
-      const clean = G.cleanShapeSamples(samples);
+    fit(samples, perClass = 140, cuts) {
+      // Reject samples whose finger geometry contradicts the prompt.
+      const clean = G.cleanShapeSamples(samples, cuts);
       const by = {};
       for (const s of clean.samples) (by[s.y] = by[s.y] || []).push(s);
       const keep = [];
@@ -99,6 +131,7 @@
       }
       this.classes = G.SHAPES.filter(c => by[c]);
       const n = keep.length;
+      if (!n) return { acc: null, confusion: {}, n: 0, perClass: {}, dropped: clean.dropped };
       const mean = new Float32Array(NF), std = new Float32Array(NF);
       for (const s of keep) for (let i = 0; i < NF; i++) mean[i] += s.f[i] / n;
       for (const s of keep) for (let i = 0; i < NF; i++) std[i] += (s.f[i] - mean[i]) ** 2 / n;
@@ -106,8 +139,8 @@
       this.mean = Array.from(mean); this.std = Array.from(std);
       // honest held-out check: train on one pass, test on the other (and swap).
       // Neighbouring frames are near-copies, so a random split would always say 100%.
-      const passes = [...new Set(keep.map(s => s.pass ?? 0))];
-      const folds = passes.length > 1 ? passes.map(p => [keep.filter(s => (s.pass ?? 0) !== p), keep.filter(s => (s.pass ?? 0) === p)])
+      const passes = [...new Set(samples.map(s => (s.pass ?? 0) % 2))];
+      const folds = passes.length > 1 ? passes.map(p => [keep.filter(s => (s.pass ?? 0) % 2 !== p), samples.filter(s => (s.pass ?? 0) % 2 === p)])
         : [[keep.filter((s, i) => (i % 40) < 30), keep.filter((s, i) => (i % 40) >= 30)]];
       const conf = {}; let ok = 0, tot = 0;
       const nn = [];
@@ -117,16 +150,17 @@
         this.reject = 99;
         for (const s of te) {
           const r = this.predict(s.f, true);
-          (conf[s.y] = conf[s.y] || {})[r.label] = ((conf[s.y] || {})[r.label] || 0) + 1;
+          const label = G.resolveShape(G.shapeEvidence(s.f, cuts), r.label, r.p);
+          (conf[s.y] ||= {})[label] = (conf[s.y][label] || 0) + 1;
           tot++;
-          if (r.label === s.y) { ok++; nn.push(r.d1); }
+          if (label === s.y) { ok++; if (r.label === s.y) nn.push(r.d1); }
         }
       }
       this.acc = tot ? ok / tot : null;
       this.confusion = conf;
       // per-class recall → which shapes this player should redo
       this.perClass = {};
-      for (const c of this.classes) { const row = conf[c] || {}; const n = Object.values(row).reduce((a, b) => a + b, 0); this.perClass[c] = n ? (row[c] || 0) / n : null; }
+      for (const c of G.SHAPES) { const row = conf[c] || {}; const n = Object.values(row).reduce((a, b) => a + b, 0); this.perClass[c] = n ? (row[c] || 0) / n : null; }
       this.dropped = clean.dropped;
       // reject threshold: well past the usual nearest-neighbour distance
       nn.sort((a, b) => a - b);

@@ -30,7 +30,9 @@
     const fake = { status: 'running', video: null, deviceId: 'sim', procMs: 0, start: async () => true };
     let result = null;
     // attach: keep driving a trainer that is already open (e.g. after pressing "Redo")
+    let mod = false;
     const T = opts.attach || GAME.runTraining({ engine: g.engine, tracker: fake, sections: opts.sections,
+      rightOnly: !!opts.rightOnly, getModifier: () => mod,
       onDone: (c) => { result = c; }, onCancel: () => { result = false; } });
     await new Promise(r => setTimeout(r, 0));
     let s = G.simDefaults(); s.noise = opts.noise ?? 0.0012;
@@ -75,6 +77,23 @@
           break;
         }
         case 'gesture': {
+          if (opts.rightOnly) {
+            // one hand (right) + F on the keyboard: scripts from tools/solo-tests.js
+            const sc = GAME._soloCases.find(x => x.g === st.gid);
+            const ph = T.S.phase;
+            s.L = null;
+            if (ph === 'go') {
+              if (gStart === null) { gStart = n; react = H ? Math.round(9 + rand() * 18) : 0; }
+              const i = n - gStart - react;
+              const rest = open({ pose: 'relaxed' }), start = sc.run(0);
+              mod = !!sc.mod && i >= -4;
+              if (i < 10) { const o = Object.assign({}, start); for (const key of ['x', 'y', 'f', 'tilt', 'roll']) o[key] = lerp(rest[key] ?? 0, start[key] ?? 0, Math.max(0, i) / 10); s.R = i < 0 ? (s.R || rest) : o; }
+              else if (i < 14) s.R = start;
+              else if (i - 14 < (sc.n || 24)) s.R = sc.run(i - 14);
+              else { mod = false; easeRest(s); s.L = null; }
+            } else { gStart = null; mod = false; easeRest(s); s.L = null; }
+            break;
+          }
           const c = cases.find(x => x.name === CASE_OF[st.gid]);
           const ph = T.S.phase;
           if (ph === 'go') {

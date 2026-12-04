@@ -10,7 +10,7 @@
   const params = new URLSearchParams(location.search);
 
   // elements still to come: shown in the ring as locked
-  for (const [id, name, color] of [['water', 'Water', '#3fa8ff'], ['earth', 'Earth', '#b08a52']])
+  for (const [id, name, color] of [['earth', 'Earth', '#b08a52']])
     GAME.Elements.register({ id, name, color, unlocked: false, moves: [] });
 
   async function boot(R) {
@@ -73,6 +73,43 @@
       clouds.add(cg);
     }
     scene.add(clouds);
+    // distant rolling hills: three hazy ridge rings past the fog line, nearer ones
+    // greener and darker, far ones melting into the sky (storybook depth)
+    const hills = new THREE.Group();
+    const hrng = GAME.rng(seed ^ 1313);
+    [[205, 0x5f9a63, 0.3, 34], [255, 0x78a7a4, 0.5, 48], [310, 0x93b6d2, 0.7, 64]].forEach(([R, col, haze, amp], ri) => {
+      const N = 180, pos = [], up = [], idx = [];
+      const ph = [0, 1, 2, 3].map(() => hrng() * 6.28), fr = [2 + ri, 5 + ri * 2, 9 + ri, 15];
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        let h = 0.45 + 0.3 * Math.sin(a * fr[0] + ph[0]) + 0.17 * Math.sin(a * fr[1] + ph[1]) + 0.08 * Math.sin(a * fr[2] + ph[2]) + 0.04 * Math.sin(a * fr[3] + ph[3]);
+        h = Math.max(0.12, h) * amp;
+        pos.push(Math.cos(a) * R, -25, Math.sin(a) * R, Math.cos(a) * R, h, Math.sin(a) * R);
+        up.push(0, 1);
+        if (i < N) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('aUp', new THREE.Float32BufferAttribute(up, 1));
+      geo.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide, depthWrite: true, fog: false,
+        uniforms: { uCol: { value: C(col) }, uFog: { value: C(SKY.fog) }, uHaze: { value: haze } },
+        vertexShader: 'attribute float aUp; varying float vUp; varying float vY; void main(){ vUp = aUp; vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `uniform vec3 uCol; uniform vec3 uFog; uniform float uHaze; varying float vUp; varying float vY;
+          void main(){
+            // sunlit ridge tops, hazier toward the valley floor
+            vec3 c = mix(uFog, uCol * (0.92 + 0.18 * vUp), (1.0 - uHaze) + uHaze * 0.55 * smoothstep(-5.0, 40.0, vY));
+            gl_FragColor = vec4(c, 1.0);
+            #include <tonemapping_fragment>
+            #include <encodings_fragment>
+          }`,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = -1 + ri * 0.01; m.frustumCulled = false;
+      hills.add(m);
+    });
+    scene.add(hills);
 
     const hemi = new THREE.HemisphereLight(C(0xd8ebff), C(0x7f9a5a), 0.8);
     const sun = new THREE.DirectionalLight(C(0xfff0d4), 1.85);
@@ -83,17 +120,47 @@
     sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.04;
     scene.add(hemi, sun, sun.target);
 
-    // water: one plane that follows the player, scrolling cartoon ripples
-    const wcv = document.createElement('canvas'); wcv.width = wcv.height = 128;
-    const wc = wcv.getContext('2d');
-    wc.fillStyle = '#2f9fbf'; wc.fillRect(0, 0, 128, 128);
-    wc.strokeStyle = 'rgba(210,245,255,0.55)'; wc.lineWidth = 3;
-    for (let i = 0; i < 6; i++) { const y = 10 + i * 21; wc.beginPath(); for (let x = 0; x <= 128; x += 4) wc.lineTo(x, y + Math.sin(x / 128 * Math.PI * 4 + i) * 4); wc.stroke(); }
-    const wtex = new THREE.CanvasTexture(wcv); wtex.wrapS = wtex.wrapT = THREE.RepeatWrapping; wtex.repeat.set(40, 40); wtex.encoding = THREE.sRGBEncoding;
+    // World-space ripples keep the pond and river reflections in place as chunks stream.
     const water = new THREE.Mesh(new THREE.PlaneGeometry(300, 300).rotateX(-Math.PI / 2),
-      new THREE.MeshToonMaterial({ map: wtex, color: C(0xffffff), transparent: true, opacity: 0.82, gradientMap: null }));
-    water.position.y = 0; water.renderOrder = 1;
-    water.receiveShadow = true;
+      new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, fog: true,
+        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+          uTime: { value: 0 }, uSun: { value: SUN_DIR }, uDeep: { value: C(0x377f91) },
+          uSky: { value: C(0xb2d9ef) }, uLight: { value: C(0xffedbf) },
+        }]),
+        vertexShader: `
+          varying vec3 vWorld;
+          #include <fog_pars_vertex>
+          void main() {
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            vWorld = world.xyz;
+            vec4 mvPosition = viewMatrix * world;
+            gl_Position = projectionMatrix * mvPosition;
+            #include <fog_vertex>
+          }`,
+        fragmentShader: `
+          varying vec3 vWorld;
+          uniform float uTime;
+          uniform vec3 uSun, uDeep, uSky, uLight;
+          #include <fog_pars_fragment>
+          void main() {
+            vec2 p = vWorld.xz;
+            float a = sin(p.x * 1.9 + p.y * 1.4 + uTime * 2.0);
+            float b = sin(p.x * 2.4 - p.y * 3.1 - uTime * 1.35);
+            float c = sin(p.y * 5.7 + a - uTime * 2.1);
+            vec3 n = normalize(vec3(a * .055 + b * .04, 1.0, b * .055 + c * .03));
+            vec3 viewDir = normalize(cameraPosition - vWorld);
+            float facing = clamp(dot(n, viewDir), 0.0, 1.0);
+            float fresnel = pow(1.0 - facing, 2.8);
+            float sun = pow(max(0.0, dot(reflect(-uSun, n), viewDir)), 72.0);
+            vec3 tint = mix(uDeep * (.94 + a * .06 + b * .04), uSky, .15 + .78 * fresnel);
+            gl_FragColor = vec4(tint + uLight * sun * 1.25, .72 + .25 * fresnel);
+            #include <tonemapping_fragment>
+            #include <encodings_fragment>
+            #include <fog_fragment>
+          }`,
+      }));
+    water.renderOrder = 1;
     scene.add(water);
 
     // ---------- game objects ----------
@@ -112,10 +179,12 @@
     for (let i = 0; i < 9; i++) g.world.update(spawn, 1);
     g.player = new GAME.Player(g, spawn);
     g.engine = new G.Engine();
-    g.head = new GAME.HeadControl();
+    g.engine.keyboardMode = true;
     g.moves = new GAME.MoveSystem(g.engine);
+    g.moves.rightOnly = true;
+    g.moves.noRing = true;
     g.moves.setElement('fire');
-    const applySens = () => { g.moves.sens = (g.engine.calib.gestures && g.engine.calib.gestures.sens) || {}; };
+    const applySens = () => { g.moves.sens = g.engine.calib.gestures?.rightOnly ? g.engine.calib.gestures.sens : {}; };
     applySens();
     g.ui = new GAME.UI(g);
     g.ui.buildMoves(g.moves.element);
@@ -124,7 +193,7 @@
     // fire-bender bracers
     for (const s of ['L', 'R']) g.rig.hands[s].band.material.color.copy(C(0xc0461a));
     // bracers + shield take the element's colour
-    const tintFor = (id) => id === 'air' ? [0x6fa8c8, 0xbfe8ff, 0xffffff] : [0xc0461a, 0xff8a2a, 0xffc04a];
+    const tintFor = (id) => id === 'water' ? [0x187eae, 0x2daee3, 0xa2efff] : id === 'air' ? [0x6fa8c8, 0xbfe8ff, 0xffffff] : [0xc0461a, 0xff8a2a, 0xffc04a];
     g.toast = (t) => g.ui.toast(t);
     g.popup = (t, col) => g.hud.popup(t, col || '#ffb347');
 
@@ -150,20 +219,16 @@
       },
     };
 
-    // ---------- aiming: eyes (+ nose fine-tune) pick a screen point ----------
+    // ---------- aiming: fixed centre reticle ----------
     g.aim = { x: 0.5, y: 0.5, dir: new V3(0, 0, -1), point: new V3(), entity: null, enemy: null };
     const _ndc = new V3();
     function updateAim() {
       const A = g.aim;
-      const useHead = g.active && g.head.present;
-      const tx = useHead ? g.head.aim.x : 0.5, ty = useHead ? g.head.aim.y : 0.5;
+      const tx = 0.5, ty = 0.5;
       A.x = tx; A.y = ty;
       _ndc.set(tx * 2 - 1, -(ty * 2 - 1), 0.5).unproject(camera);
       A.dir.copy(_ndc).sub(camera.position).normalize();
-      A.enemy = null; A.entity = null;
-      // magnetism: a person or loose object close to the ray wins
-      const foe = g.enemies.inCone(camera.position, A.dir, 60, 0.07)[0];
-      if (foe) { A.enemy = foe; A.point.copy(foe.center()); A.dir.lerp(A.point.clone().sub(camera.position).normalize(), 0.6).normalize(); return; }
+      A.enemy = null; A.entity = null; A.normal = null;
       const hit = g.phys.ray(camera.position, A.dir, 90, g.player.collider);
       if (hit) { A.point.copy(hit.point); A.entity = hit.entity && !hit.entity.ground ? hit.entity : null; A.normal = hit.normal; }
       else A.point.copy(camera.position).addScaledVector(A.dir, 90);
@@ -193,16 +258,15 @@
     g.castById = (id) => {
       const m = g.moves.element.moves.find(x => x.id === id);
       if (!m) return;
-      const side = g.lastSide || 'R';
-      g.moves.force(id, side, m.keep ? { holdFor: id === 'meteor' ? 1.6 : 2.5, thrown: true } : {});
+      const side = 'R';
+      g.moves.force(id, side, m.keep ? { holdFor: m.g === 'raise' ? 1.6 : 2.5, thrown: true } : {});
     };
 
     // ---------- gesture → moves ----------
     g.engine.on('frame', (state) => {
-      if (!g.active || GAME.trainer) return;
-      g.head.update(state.face, state.dt);
+      if (!g.active || GAME.trainer || $('intro').style.display !== 'none') return;
+      g.moves.modifier = !!g.player.keys.KeyF;
       g.moves.update(state, state.dt);
-      for (const s of ['L', 'R']) { const h = state.hands[s]; if (h && h.speed > 1.5) g.lastSide = s; }
     });
     g.moves.onSwitch = (id, ok) => {
       if (ok) { for (const s of ['L', 'R']) g.rig.hands[s].band.material.color.copy(C(tintFor(id)[0])); g.ui.buildMoves(GAME.Elements.byId[id]); g.popup(GAME.Elements.byId[id].name.toUpperCase(), GAME.Elements.byId[id].color); }
@@ -214,17 +278,25 @@
     addEventListener('keydown', (e) => {
       if (e.target && e.target.tagName === 'INPUT') return;
       P.keys[e.code] = true;
-      if (e.code === 'KeyH') g.hud.setVisible(!g.hud.visible);
-      if (e.code === 'KeyM') $('moves').classList.toggle('min');
-      if (e.code === 'KeyC') { P.recenter(); g.toast('Sit naturally, look at the middle — re-centring'); }
+      if (!GAME.trainer && $('intro').style.display === 'none' &&
+          (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
+      if (e.code === 'KeyH' && !e.repeat) g.hud.setVisible(!g.hud.visible);
+      if (e.code === 'KeyM' && !e.repeat) $('moves').classList.toggle('min');
+      if (e.code === 'KeyC' && !e.repeat && !GAME.trainer) {
+        const elements = GAME.Elements.list.filter(el => el.unlocked !== false);
+        const next = elements[(elements.indexOf(g.moves.element) + 1) % elements.length];
+        g.moves.setElement(next.id);
+        g.moves.onSwitch(next.id, true);
+      }
       const dm = /^Digit(\d)$/.exec(e.code);
-      if (dm && !GAME.trainer) {
+      if (dm && !e.repeat && !GAME.trainer) {
         const n = (+dm[1] + 9) % 10 + (e.shiftKey ? 10 : 0);
         const m = g.moves.element.moves.find(x => x.g === GAME.GESTURE_ORDER[n]);
         if (m) g.castById(m.id);
       }
     });
     addEventListener('keyup', (e) => { P.keys[e.code] = false; });
+    addEventListener('blur', () => { P.keys = {}; drag = null; });
     let drag = null;
     renderer.domElement.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY }; });
     addEventListener('mouseup', () => { drag = null; });
@@ -261,7 +333,11 @@
       const t0 = performance.now();
       g.world.update(P.pos, 1);
       g.grass.update(dt, P.pos);
-      P.update(dt, g.active && !GAME.trainer ? g.head : null);
+      if (!GAME.trainer && $('intro').style.display === 'none') P.update(dt);
+      P.applyCamera(camera, g.fx.shake);
+      updateAim();
+      g.rig.sync(camera);
+      g.rig.update(g.active ? { hands: { R: g.engine.state?.hands.R } } : null, dt);
       // moves
       for (const ev of g.moves.drain()) {
         try {
@@ -285,8 +361,6 @@
       g.extraEnts = g.extraEnts.filter(e => !e.dead);
       for (const pl of Object.values(g.world.pools)) pl.flush();
       g.fx.update(dt);
-      P.applyCamera(camera, g.fx.shake);
-      updateAim();
       // shield follows the hand side
       const S = g.shield;
       S.k += ((S.active ? 1 : 0) - S.k) * Math.min(1, dt * 12);
@@ -295,29 +369,29 @@
       shieldMesh.position.set(S.side === 'L' ? -0.2 : 0.2, -0.08, -0.95);
       disc.material.opacity = 0.22 * S.k + S.hitT; rim.material.opacity = S.k;
       rim.rotation.z += dt * 2;
-      if (S.active && Math.random() < 0.9) {
+      if (S.active && Math.random() < 0.75) {
         const a = Math.random() * 6.28; const p = new V3(Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0);
         shieldMesh.localToWorld(p);
-        g.fx.add.spawn(p.x, p.y, p.z, 0, 0.4, 0, 0.05, 0.25, { mode: 1, drag: 2 });
+        const opt = g.moves.element.id === 'fire' ? { mode: 1, drag: 2 } :
+          { color: g.moves.element.id === 'water' ? [0.28, 0.7, 1] : [0.8, 0.94, 1], drag: 2 };
+        g.fx.add.spawn(p.x, p.y, p.z, 0, 0.4, 0, 0.05, 0.25, opt);
       }
       // sun + shadow follow the player
       sun.target.position.copy(P.pos);
       sun.position.copy(P.pos).addScaledVector(SUN_DIR, 80);
       sky.position.copy(camera.position);
       clouds.position.set(camera.position.x, 0, camera.position.z);
+      hills.position.set(camera.position.x, 0, camera.position.z);
       clouds.rotation.y += dt * 0.004;
       water.position.set(Math.round(P.pos.x / 4) * 4, g.terrain.WATER, Math.round(P.pos.z / 4) * 4);
-      wtex.offset.set((water.position.x / 300) * 40 + g.time * 0.02, -(water.position.z / 300) * 40 + g.time * 0.012);
+      water.material.uniforms.uTime.value = g.time;
       g.stepMs = performance.now() - t0;
       // render
       post.render(scene, camera, { t: 0.15, n: 0, _sunDir: SUN_DIR, sun });
-      g.rig.sync(camera);
-      g.rig.update(g.active ? g.engine.state : null, dt);
       g.rig.render(renderer);
-      // reticle: where your eyes (+ nose) are aiming
+      // reticle
       g.ui.reticle(g.aim.x * innerWidth, g.aim.y * innerHeight, !GAME.trainer, !!(g.aim.enemy || g.aim.entity));
       g.ui.update(dt);
-      g.ui.headGauge(g.active ? g.head : null);
       g.ui.ring(g.moves.ring, GAME.Elements.list);
       if (g.active) g.hud.draw(g.engine.state, `${g.engine.fps ? g.engine.fps.toFixed(0) : '–'} tracking fps · ${g.source && g.source.procMs ? g.source.procMs.toFixed(0) : '–'} ms`);
       // stats
@@ -362,24 +436,25 @@
       if (g.source) return g.source;
       if (G.isSim) { g.source = new G.SimSource(g.engine); G.sim = g.source; return g.source; }
       if (!G.Tracker) await new Promise(r => addEventListener('gesture-tracker-ready', r, { once: true }));
-      g.source = new G.Tracker(g.engine);
+      g.source = new G.Tracker(g.engine, { faceEnabled: false });
       return g.source;
     }
     function movePractice() {
       // every move, one after another (skippable)
       const sys = new GAME.MoveSystem(g.engine);
-      sys.setElement('fire');
+      sys.rightOnly = true;
+      sys.setElement(g.moves.element.id);
       sys.sens = g.moves.sens; sys.noRing = true; sys.dry = true;
       return GAME.GESTURE_ORDER.map((gid) => {
-        const m = sys.element.moves.find(x => x.g === gid);
+        const m = sys.moves.find(x => x.g === gid);
         return { title: `${m.gesture} → ${m.name}`, text: m.how + '.', reset() { sys.drain(); for (const h of sys.holds) h.ending = true; sys.holds.length = 0; },
-          detect: (s, dt) => { sys.update(s, dt); return sys.drain().some(e => e.move.g === gid); },
+          detect: (s, dt) => { sys.modifier = !!P.keys.KeyF; sys.update(s, dt); return sys.drain().some(e => e.move.g === gid); },
           hint: (s) => { const h = s.hands.R || s.hands.L; return h ? `R <b>${s.hands.R ? s.hands.R.shape || s.hands.R.pose : '–'}</b> · L <b>${s.hands.L ? s.hands.L.shape || s.hands.L.pose : '–'}</b> · palm ${h.palmDir} · pinch ${h.pinched >= 0 ? ['index', 'middle', 'ring', 'pinky'][h.pinched] : '–'}` : '<span class="bad">Show your hands</span>'; } };
       });
     }
-    const trained = () => { const c = g.engine.calib; return !!(c.shapes && c.gestures && c.face && c.face.done); };
     async function start(mode) {
       $('intro').style.display = 'none';
+      document.activeElement?.blur();
       if (mode === 'keys') { g.active = false; g.toast('Keyboard mode: WASD move · drag to look · 1–0 / ⇧1–0 cast'); return; }
       const src = await ensureSource();
       const go = async () => {
@@ -387,16 +462,15 @@
         g.active = src.status === 'running';
         if (!g.active) { $('intro').style.display = ''; $('msg').textContent = src.error || 'Camera unavailable'; return; }
         g.hud.setVisible(true);
-        g.player.recenter();
-        g.toast('Lean your head in to walk · turn it to steer · look to aim · prayer hands = element ring · C re-centres');
+        g.toast('WASD move · Q/E turn · Z/X look up/down · C switch element');
         if (G.telemetryEvent) G.telemetryEvent('game', { state: 'playing', seed });
       };
-      const train = (o) => GAME.runTraining(Object.assign({ engine: g.engine, tracker: src, startLabel: 'Play',
+      const train = (o) => GAME.runTraining(Object.assign({ engine: g.engine, tracker: src, rightOnly: true, getModifier: () => P.keys.KeyF, startLabel: 'Play',
         onDone: () => { applySens(); go(); }, onCancel: () => { $('intro').style.display = ''; } }, o));
       if (mode === 'practice') G.runCalibration({ engine: g.engine, tracker: src, TrackerClass: G.isSim ? G.SimSource : G.Tracker,
         skipCore: true, practice: movePractice(), title: 'Moves · practice', startLabel: 'Play', onDone: go, onCancel: () => { $('intro').style.display = ''; } });
-      else if (mode === 'train' || !trained()) train({});
-      else if (mode === 'retrain') train({ sections: ['shapes', 'gestures', 'tune'] });
+      else if (mode === 'train') train({ sections: ['shapes'] });
+      else if (mode === 'retrain') train({ sections: ['gestures', 'tune'] });
       else go();
     }
     $('startBtn').addEventListener('click', () => start('play'));
@@ -405,7 +479,12 @@
     $('retrainBtn').addEventListener('click', () => start('retrain'));
     $('practiceBtn').addEventListener('click', () => start('practice'));
     $('newBtn').addEventListener('click', () => { location.search = ''; });
-    $('menuBtn').addEventListener('click', () => { $('intro').style.display = ''; });
+    $('menuBtn').addEventListener('click', () => {
+      $('intro').style.display = '';
+      P.keys = {};
+      for (const hold of g.moves.holds) hold.ending = true;
+      g.moves.drain();
+    });
     $('seedLbl').textContent = seed;
     g.start = start;
 

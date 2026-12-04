@@ -23,7 +23,14 @@
         if (!gst) throw new Error('unknown gesture ' + e.g + ' for ' + e.id);
         return Object.assign({}, gst, e, { gesture: gst.name, how: gst.how });
       });
-      el.moves.sort((a, b) => (b.prio || 0) - (a.prio || 0));
+      const priority = (a, b) => (b.prio || 0) - (a.prio || 0);
+      el.moves.sort(priority);
+      el.soloMoves = el.moves.map(m => {
+        const variant = GAME.SOLO_GESTURES[m.g];
+        if (!variant) return m;
+        const { name, ...rules } = variant;
+        return { ...m, ...rules, gesture: name || m.gesture };
+      }).sort(priority);
       this.list.push(el); this.byId[el.id] = el;
       return el;
     },
@@ -47,10 +54,12 @@
       this.enabled = true;
       this.lastFired = null;
     }
+    get moves() { return this.rightOnly ? this.element.soloMoves : this.element.moves; }
     setElement(id) {
       const el = Elements.byId[id];
       if (!el) return false;
       for (const h of this.holds) h.ending = true;
+      this.events.length = 0;
       this.element = el;
       this.mem.L = { hist: [], armed: true }; this.mem.R = { hist: [], armed: true }; this.mem.two = { hist: [] };
       return true;
@@ -73,7 +82,7 @@
     }
     // trigger a move by id (keyboard / debug / practice); hands default to R
     force(id, side = 'R', data = {}) {
-      const m = this.element && this.element.moves.find(x => x.id === id);
+      const m = this.element && this.moves.find(x => x.id === id);
       if (!m) return null;
       const st = this.engine.state;
       const ev = Object.assign({ move: m, id, side: m.hands === 2 ? null : side, h: st && st.hands[side] || null, t: this.t, forced: true }, data);
@@ -90,16 +99,19 @@
       this.t += dt;
       if (!this.enabled || !this.element || !state) return;
       const K0 = this.engine.motionK();
-      const L = state.hands.L, R = state.hands.R, two = state.two;
+      const L = this.rightOnly ? null : state.hands.L;
+      const R = state.hands.R, two = this.rightOnly ? null : state.two;
+      const handsFor = { L, R };
+      const sides = this.rightOnly ? ['R'] : ['R', 'L'];
       if (this.dry) this.holds = this.holds.filter(h => !h.ending);
       const c = { s: state, K: K0, t: this.t, dt, L, R, two, mem: this.mem, sys: this,
         other: (side) => side === 'L' ? R : L, hist: (side, secs) => this.hist(side, secs) };
       // pushes fire on the way out only: re-arm once the hand has stopped pushing
-      for (const side of ['L', 'R']) { const h = state.hands[side]; if (!h || h.vz < 0.7) this.mem[side].armed = true; }
+      for (const side of ['L', 'R']) { const h = handsFor[side]; if (!h || (!h.stale && h.vz < 0.7)) this.mem[side].armed = true; }
       for (const side of ['L', 'R']) {
-        const h = state.hands[side];
-        if (h) this._push(this.mem[side], { t: this.t, x: h.rel.x, y: h.rel.y, reach: h.reach, pose: h.pose, vy: h.vel.y, vz: h.vz, palmY: h.palmN[1] });
-        else this.mem[side].hist.length = 0;
+        const h = handsFor[side];
+        if (h && !h.stale) this._push(this.mem[side], { t: this.t, x: h.rel.x, y: h.rel.y, reach: h.reach, pose: h.pose, vy: h.vel.y, vz: h.vz, palmY: h.palmN[1] });
+        else if (!h) this.mem[side].hist.length = 0;
       }
       if (two) this._push(this.mem.two, { t: this.t, dist: two.dist, distVel: two.distVel });
       else this.mem.two.hist.length = 0;
@@ -108,14 +120,19 @@
       // ---- element ring (prayer hands) ----
       if (!this.noRing && this._ring(c, dt)) return;
 
-      const moves = this.only ? this.element.moves.filter(m => m.g === this.only) : this.element.moves;
+      const moves = this.only ? this.moves.filter(m => m.g === this.only) : this.moves;
+      // one hand + F: holding F means "power version", so only the F moves can fire
+      const allowed = m => !this.rightOnly || !!m.modifier === !!this.modifier;
       const kOf = (m) => K0 * (this.sens[m.g] || 1);
       // ---- per-frame tracking hooks ----
       for (const m of moves) {
-        if (!m.track) continue;
+        if (!m.track || (this.rightOnly && m.g === 'stance' && !this.only)) continue;
         c.K = kOf(m);
         if (m.hands === 2) m.track(c, null, this.mem.two, dt);
-        else for (const side of ['L', 'R']) m.track(c, state.hands[side], this.mem[side], dt, side);
+        else for (const side of sides) {
+          const hand = handsFor[side];
+          if (!hand?.stale) m.track(c, hand, this.mem[side], dt, side);
+        }
       }
 
       // ---- holds ----
@@ -124,7 +141,7 @@
         if (ev.side) ev.h = state.hands[ev.side] || ev.h;
         if (ev.forced) continue;           // timed by tickHolds
         c.K = kOf(ev.move);
-        const ok = ev.move.keep(c, ev);
+        const ok = allowed(ev.move) && ev.move.keep(c, ev);
         if (ok) { ev.lost = 0; ev.alive = true; }
         else { ev.lost = (ev.lost || 0) + dt; if (ev.lost > (ev.move.grace ?? 0.15)) ev.ending = true; }
         if (!ev.ending) { if (ev.side) this.claim.add(ev.side); else { this.claim.add('L'); this.claim.add('R'); } }
@@ -133,6 +150,7 @@
       // ---- triggers ----
       for (const m of moves) {
         c.K = kOf(m);
+        if (!allowed(m)) continue;
         if (!m.cdPerHand && !this.ready(m.id)) continue;
         if (m.keep && this.holds.some(e => e.move === m && !e.ending)) continue;
         if (m.hands === 2) {
@@ -141,9 +159,9 @@
           const d = m.detect(c, null);
           if (d) this._fire(m, null, d, ['L', 'R']);
         } else {
-          for (const side of ['R', 'L']) {
-            const h = state.hands[side];
-            if (!h || this.claim.has(side)) continue;
+          for (const side of sides) {
+            const h = handsFor[side];
+            if (!h || h.stale || this.claim.has(side)) continue;
             if (!this.ready('hand' + side)) continue;
             if (m.cdPerHand && !this.readyHand(m, side)) continue;
             if (m.push && !this.mem[side].armed) continue;

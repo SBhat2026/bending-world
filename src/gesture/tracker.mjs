@@ -19,7 +19,8 @@ async function loadMP() {
 }
 
 class Tracker {
-  constructor(engine) {
+  constructor(engine, { faceEnabled = true } = {}) {
+    this.faceEnabled = faceEnabled;
     this.engine = engine;
     this.video = null; this.stream = null;
     this.hand = null; this.pose = null; this.face = null;
@@ -45,7 +46,7 @@ class Tracker {
   }
 
   async _models() {
-    if (this.hand && this.pose && this.face) return;
+    if (this.hand && this.pose && (!this.faceEnabled || this.face)) return;
     const { FilesetResolver, HandLandmarker, PoseLandmarker, FaceLandmarker } = await loadMP();
     const fileset = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
     const make = async (delegate) => {
@@ -61,7 +62,7 @@ class Tracker {
         minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
       });
       // face: iris landmarks (gaze), blendshapes (eyeLook*), head pose matrix
-      this.face = await FaceLandmarker.createFromOptions(fileset, {
+      if (this.faceEnabled) this.face = await FaceLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: MODELS.face, delegate },
         runningMode: 'VIDEO', numFaces: 1,
         outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
@@ -152,7 +153,7 @@ class Tracker {
         hands = this.hand.detectForVideo(v, ts);
         // Face drives aiming + movement: every frame. Pose (shoulders: hand
         // side + reference frame) moves slowly: every 2nd–3rd frame.
-        face = this.face.detectForVideo(v, ts);
+        face = this.face?.detectForVideo(v, ts);
         const every = this.procMs < 24 ? 2 : 3;
         if (this._frameN % every === 0 || !this._lastPose) {
           pose = this.pose.detectForVideo(v, ts);

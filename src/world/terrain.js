@@ -26,10 +26,13 @@
       const cont = n.fbm(wx / 430, wz / 430, 3);
       const hills = n.fbm(wx / 115, wz / 115, 4);
       const rid = 1 - Math.abs(this.n2.n2(wx / 170, wz / 170));
-      const mmask = ss(0.12, 0.55, cont);
+      // mountains stay a backdrop: rolling hills around the start, peaks further out
+      const dsp = Math.hypot(x - this.spawn.x, z - this.spawn.z);
+      const mmask = ss(0.12, 0.55, cont) * (0.15 + 0.85 * ss(60, 150, dsp));
       let h = 5.5 + cont * 9 + hills * 4.5 + rid * rid * rid * mmask * 30;
       // soft terraces on the high ground
-      if (h > 12) { const tz = 4; const f = h / tz, fl = Math.floor(f); h = lerp(h, (fl + ss(0.35, 0.65, f - fl)) * tz, 0.55); }
+      // (gentle: strong terraces read as jagged cliff walls, not rolling storybook hills)
+      if (h > 12) { const tz = 4; const f = h / tz, fl = Math.floor(f); h = lerp(h, (fl + ss(0.2, 0.8, f - fl)) * tz, 0.22); }
       // lake basins
       h -= ss(-0.32, -0.62, cont) * 13;
       // rivers: zero-crossings of a warped noise
@@ -40,6 +43,11 @@
       const ds = Math.hypot(x - this.spawn.x, z - this.spawn.z);
       const k = 1 - ss(18, 46, ds);
       if (k > 0) h = lerp(h, 3 + hills * 0.8, k);
+      // A millpond and an open meadow anchor the first walk into the village.
+      const pond = Math.hypot((x + 15) / 11, (z + 22) / 8);
+      h = lerp(h, -1.4 + pond * 1.15, 1 - ss(0.64, 1.59, pond));
+      const mound = Math.exp(-((x - 15) ** 2 / 169 + (z + 43) ** 2 / 160));
+      h += mound * 2.65;
       return h;
     }
 
@@ -73,17 +81,28 @@
     }
     isWater(x, z) { return this.surface(x, z) < WATER + 0.25; }
 
+    laneX(z) { return 8 * Math.sin(-z / 24) + 0.7 * Math.sin(z * 0.11); }
+    lane(x, z) {
+      const distance = Math.abs(x - this.laneX(z));
+      return (1 - ss(1.25, 2.9, distance)) * ss(9, 0, z) * ss(-77, -61, z);
+    }
+
     // biome colour for a vertex
     color(x, z, h, slope, out) {
       const v = this.n2.n2(x / 40, z / 40) * 0.5 + 0.5;
       if (h < WATER + 0.6) return out.setRGB(0.93, 0.87, 0.68);           // sand
       if (h > 31 && slope < 0.5) return out.setRGB(0.95, 0.96, 0.98);      // snow caps
-      if (slope > 0.85 || h > 26) return out.setRGB(0.5 + v * 0.06, 0.48 + v * 0.05, 0.44);  // rock
+      // rock: warm painted stone, faded in by steepness/height instead of a hard edge
+      const rock = Math.max(ss(0.8, 1.05, slope), ss(25, 30, h));
+      if (rock >= 1) return out.setRGB(0.47 + v * 0.06, 0.47 + v * 0.05, 0.4);
       // grass: two greens + dry patches
       const dry = ss(0.55, 0.8, this.n3.n2(x / 90, z / 90) * 0.5 + 0.5);
       // lush meadow greens, a little blue-green in the hollows, sunny yellow-green on top
       out.setRGB(lerp(0.36, 0.26, v), lerp(0.66, 0.55, v), lerp(0.2, 0.22, v));
       if (dry > 0) out.lerp(new THREE.Color(0.8, 0.8, 0.4), dry * 0.35);
+      const lane = this.lane(x, z);
+      if (lane > 0) out.lerp(new THREE.Color(0.69 + v * 0.08, 0.53 + v * 0.08, 0.35 + v * 0.06), lane);
+      if (rock > 0) out.lerp(new THREE.Color(0.47 + v * 0.06, 0.47 + v * 0.05, 0.4), rock);
       return out;
     }
 

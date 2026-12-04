@@ -15,15 +15,15 @@
     flag: [0xd2453a, 0x3e6fc4, 0xe0b43a, 0x7d4fb0],
     leaf: [0x6cc04e, 0x5eb247, 0x82cc55, 0x97d35a, 0x58a84e],
     pine: [0x3a8a55, 0x34804e, 0x45955e],
-    bark: [0x6b4a32, 0x5e3f2a, 0x7a573a],
-    rock: [0x8e8a84, 0x7d7973, 0x9d978c],
+    bark: [0xa57850, 0x946a46, 0xb5875c],   // warm, light: canopy shade + toon ramp darken it a lot
+    rock: [0xa8a296, 0x9a9488, 0xb4ad9f],
     blossom: [0xf2a5c0, 0xf7c1d4],
   };
   const pick = (r, a) => a[(r() * a.length) | 0];
 
   function toonGrad() {
     // soft storybook ramp: linear-filtered, so light wraps smoothly with a hint of banding
-    const d = new Uint8Array([105, 150, 196, 232, 255]);
+    const d = new Uint8Array([138, 172, 205, 235, 255]);   // light painterly shade (low steps went near-black under trees)
     const t = new THREE.DataTexture(d, d.length, 1, THREE.RedFormat);
     t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
     return t;
@@ -145,6 +145,7 @@
           const W = 5 + ((r() * 3) | 0) * 1.5, D = 4.5 + ((r() * 2) | 0) * 1.5;
           const rad = Math.hypot(W, D) / 2 + 2.2;
           if (Math.hypot(x - T.spawn.x, z - T.spawn.z) < 12 + rad) continue;
+          if (z > -74 && z < 9 && Math.abs(x - T.laneX(z)) < rad + 1) continue;
           if (ctx.houses.some(h => Math.hypot(h.x - x, h.z - z) < h.rad + rad)) continue;
           const hs = [T.surface(x - W / 2, z - D / 2), T.surface(x + W / 2, z - D / 2), T.surface(x - W / 2, z + D / 2), T.surface(x + W / 2, z + D / 2), T.surface(x, z)];
           const lo = Math.min(...hs), hi = Math.max(...hs);
@@ -159,6 +160,7 @@
           for (let i = 0; i < 20; i++) {
             const x = ox + 9 + r() * (CH - 18), z = oz + 9 + r() * (CH - 18), R = 2.3 + r() * 0.5, rad = R + 2.5;
             if (Math.hypot(x - T.spawn.x, z - T.spawn.z) < 16 + rad) continue;
+            if (z > -74 && z < 9 && Math.abs(x - T.laneX(z)) < rad + 1) continue;
             if (ctx.houses.some(h => Math.hypot(h.x - x, h.z - z) < h.rad + rad)) continue;
             const hs = [0, 1, 2, 3, 4, 5].map(k => T.surface(x + Math.cos(k * 1.05) * R, z + Math.sin(k * 1.05) * R));
             const lo = Math.min(...hs), hi = Math.max(...hs);
@@ -177,6 +179,7 @@
         const f = T.n.n2(x / 95, z / 95) * 0.6 + T.n2.n2(x / 30, z / 30) * 0.4;
         const roll = r(), kind = r(), sz = r(), c1 = r(), c2 = r();
         if (f < -0.05 || roll > 0.25 + f * 0.9) continue;
+        if (T.lane(x, z) > 0.32) continue;
         const h = T.surface(x, z);
         if (h < T.WATER + 0.6 || h > 30) continue;
         if (ctx.houses.some(hh => Math.hypot(hh.x - x, hh.z - z) < hh.rad + 0.5)) continue;

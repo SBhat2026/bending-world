@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bending World</title>
+<link rel="icon" href="data:,">
 <style>
   :root{--el:#ff7a1a}
   html,body{margin:0;height:100%;overflow:hidden;background:#0b0d14;font:15px/1.45 system-ui,-apple-system,sans-serif;color:#f4efe6}
@@ -18,7 +19,7 @@
   #fuelBox{width:180px;height:4px;border-radius:3px;background:#2a1a14;margin-top:3px;overflow:hidden;transition:opacity .3s}
   #fuel{height:100%;background:#ffe08a}
   #moves{position:fixed;right:12px;top:12px;bottom:46px;width:300px;z-index:30;display:flex;flex-direction:column;padding:0;overflow:hidden}
-  #movesHead{padding:9px 14px;font-weight:800;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid rgba(255,230,200,.12)}
+  #movesHead{padding:9px 14px;font-weight:800;cursor:pointer;display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(255,230,200,.12)}
   #movesHead span{font-weight:400;color:#c9b8a4;font-size:12px}
   #moves.min{bottom:auto}#moves.min #movesList{display:none}
   #movesList{overflow:auto;padding:6px 8px 10px;display:flex;flex-direction:column;gap:4px}
@@ -108,7 +109,7 @@
 <div id="hurt"></div>
 <div id="el" class="panel"><div id="elIcon">🔥</div><div><div id="elName">Fire</div><div id="hp"><div id="hpFill"></div></div><div id="fuelBox"><div id="fuel"></div></div></div></div>
 <button id="menuBtn">☰ Menu</button>
-<div id="moves" class="panel"><div id="movesHead">Moves <span>M hide · C re-centre · click to cast</span></div><div id="movesList"></div></div>
+<div id="moves" class="panel"><div id="movesHead">Moves <span>M hide · C switch · click to cast</span></div><div id="movesList"></div></div>
 <div id="reticle"></div>
 <div id="look"><i></i><div id="lookDot"></div><div id="leanBar"><b></b></div></div>
 <div id="walk"></div>
@@ -118,18 +119,16 @@
 <div id="loading">Raising the world…</div>
 <div id="intro"><div class="card">
   <h1>Bending <em>World</em></h1>
-  <p>Bend fire and air with your hands in a peaceful village world. Your webcam tracks your hands, head and eyes — the video never leaves this computer.</p>
+  <p>Bend Fire, Air and Water using the same right-hand motions.</p>
   <ul>
-    <li><b>Lean your head toward the screen</b> to walk (more = run), sit back to back up, lean sideways to strafe.</li>
-    <li><b>Turn your head</b> a little to steer — the view keeps turning while you hold it.</li>
-    <li><b>Your eyes aim.</b> Small head moves fine-tune the exact point.</li>
-    <li><b>Prayer hands</b> (hold) = element ring: <b>Fire</b> and <b>Air</b> share the same 20 hand gestures.</li>
-    <li>First time: an ~8 min training teaches the game your hands, eyes and moves. <b>H</b> shows the camera.</li>
+    <li><b>Left hand on WASD.</b> Use Q/E to turn and Z/X to aim up or down. You can also drag the view with a mouse.</li>
+    <li><b>Right hand casts.</b> Aim with the centre reticle. Hold F for the power moves marked F.</li>
+    <li><b>C</b> switches element. <b>Shift</b> runs, <b>Space</b> jumps, and <b>H</b> shows tracking.</li>
   </ul>
   <div class="btns">
     <button class="pri" id="startBtn">Start webcam</button>
-    <button id="trainBtn">Full training (~8 min)</button>
-    <button id="retrainBtn">Retrain hands + moves (~6 min)</button>
+    <button id="trainBtn">Calibrate right hand (~1 min)</button>
+    <button id="retrainBtn">Tune moves</button>
     <button id="practiceBtn">Practice moves</button>
     <button id="keysBtn">Keyboard only</button>
     <button id="newBtn">New world</button>
@@ -166,6 +165,7 @@
 <script src="src/moves/system.js"></script>
 <script src="src/moves/fire.js"></script>
 <script src="src/moves/air.js"></script>
+<script src="src/moves/water.js"></script>
 <script src="src/headctl.js"></script>
 <script src="src/train.js"></script>
 <script src="src/ui.js"></script>

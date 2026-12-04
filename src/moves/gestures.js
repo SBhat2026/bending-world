@@ -17,12 +17,15 @@
   // is a safety net: a hand that is obviously a fist / open / two fingers counts
   // even when the classifier is unsure or mislabels it (fast motion, odd angle).
   const pinchy = (h) => /^pinch/.test(h.shape || '') || h.pose === 'pinch';
-  const isOpen = (h) => h.pose === 'open' || (extAvg(h) > (h.trained ? 0.7 : 0.62) && !pinchy(h) && h.pose !== 'two');
-  const isFist = (h) => h.pose === 'fist' || (extAvg(h) < (h.trained ? 0.28 : 0.22) && !h.thumbOut && h.pose !== 'point');
+  const isOpen = (h) => h.geometryFirst ? h.pose === 'open' && h.shape === 'open' : h.pose === 'open' || (extAvg(h) > (h.trained ? 0.7 : 0.62) && !pinchy(h) && h.pose !== 'two');
+  const isFist = (h) => h.geometryFirst ? h.pose === 'fist' && h.shape === 'fist' : h.pose === 'fist' || (extAvg(h) < (h.trained ? 0.28 : 0.22) && !h.thumbOut && h.pose !== 'point');
   // punches only: a fist whose index pokes out a little still counts
-  const fistLoose = (h) => isFist(h) || (h.trained && h.pose === 'point' && h.ext[0] < 0.55 && extAvg(h) < 0.35);
-  const twoFinger = (h) => h.pose === 'two' || (h.ext[0] > 0.6 && h.ext[1] > 0.6 && h.ext[2] < 0.4 && h.ext[3] < 0.4);
+  const fistLoose = (h) => isFist(h) || (!h.geometryFirst && h.trained && h.pose === 'point' && h.ext[0] < 0.55 && extAvg(h) < 0.35);
+  const twoFinger = (h) => h.geometryFirst ? h.pose === 'two' && h.shape === 'two' : h.pose === 'two' || (h.ext[0] > 0.6 && h.ext[1] > 0.6 && h.ext[2] < 0.4 && h.ext[3] < 0.4);
   const openish = (h) => isOpen(h) || (h.pose !== 'fist' && extAvg(h) > 0.5);
+  // vertical distance the hand really covered lately (shoulder widths). Rotating a
+  // hand moves its tracked centre a little (~0.2), a real up/down strike ~1.
+  const travelY = (c, h, secs = 0.45) => { const ys = c.hist(h.side, secs).map(o => o.y); return ys.length ? Math.max(...ys) - Math.min(...ys) : 0; };
   GAME.handIs = { isOpen, isFist, twoFinger, extAvg };
 
   const GS = [];
@@ -32,7 +35,8 @@
     id: 'punch', name: 'Punch', hands: 1, prio: 40, push: true, rep: 2.2,
     how: 'Fist, fast punch toward the screen',
     detect: (c, h) => {
-      if (!fistLoose(h) || h.vz < 2.0 * c.K || h.reach < 0.18 || c.mem[h.side].charged) return null;
+      const charged = c.mem[h.side].charged && !c.sys.modifier;
+      if (!fistLoose(h) || h.vz < (h.geometryFirst ? 1.45 : 2) * c.K || h.reach < 0.18 || charged) return null;
       // two frames of push, no wrist twist (a twist fakes depth change → that's a Twist)
       const H = c.mem[h.side].hist, prev = H[H.length - 2];
       if (!prev || prev.vz < 1.0 * Math.min(1, c.K) || Math.abs(h.rollRate) > 3 || Math.abs(h.rollRaw) > 3.5) return null;
@@ -51,10 +55,14 @@
     how: 'Fist pulled back to your chest, hold ~1.5 s (it glows), then punch',
     track(c, h, mem, dt) {
       if (!h) { mem.chargeT = 0; mem.charged = false; return; }
-      if (isFist(h) && h.reach < 0.12 && h.speed < 0.7 && Math.abs(h.vz) < 0.8) mem.chargeT = (mem.chargeT || 0) + dt;
+      if (h.geometryFirst && h.vz < -0.9 && h.reachRaw < 0.55 && isFist(h)) mem.drawT = c.t;
+      const drawn = h.geometryFirst && c.t - (mem.drawT ?? -10) < 2.8 &&
+        h.reachRaw < 0.48 && h.rel.y > -0.25;
+      const close = h.reach < 0.12 || drawn;
+      if (isFist(h) && close && h.speed < 0.7 && Math.abs(h.vz) < 0.8) mem.chargeT = (mem.chargeT || 0) + dt;
       else if (!isFist(h)) { mem.chargeT = 0; if (mem.charged) mem.lostT = (mem.lostT || 0) + dt; }
       // a deliberate hold: people often make a fist and wait a beat before a plain punch
-      if (mem.chargeT > 1.35) { mem.charged = true; mem.lostT = 0; }
+      if (mem.chargeT > (drawn ? 0.75 : 1.35)) { mem.charged = true; mem.lostT = 0; }
       if (mem.lostT > 0.35) { mem.charged = false; mem.lostT = 0; }
     },
     detect: (c, h) => c.mem[h.side].charged && isFist(h) && h.vz > 1.5 * c.K ? {} : null,
@@ -128,6 +136,7 @@
     how: 'Fist, fast uppercut (upward)',
     detect: (c, h) => {
       if (!isFist(h) || h.vel.y > -3.0 * c.K || Math.abs(h.vel.x) > Math.abs(h.vel.y) || h.vz > 1.4) return null;
+      if (travelY(c, h) < 0.35) return null;
       const o = c.other(h.side);
       if (o && isFist(o) && o.vel.y < -1.4 * c.K) return null;    // both rising = winding up a Slam
       return {};
@@ -193,15 +202,18 @@
   function pinchTrack(finger) {
     return (c, h, mem, dt) => {
       const k = 'p' + finger;
-      if (!h) { mem[k] = 0; return; }
+      if (!h) { mem[k] = 0; mem[k + 'rel'] = 0; return; }
       if (h.pinched === finger) { mem[k] = (mem[k] || 0) + dt; mem[k + 'rel'] = 0; }
-      else if (mem[k] > 0.1) { mem[k + 'rel'] = c.t; mem[k] = 0; }
+      else if (mem[k] > (h.geometryFirst ? 0.15 : 0.1)) {
+        mem[k + 'rel'] = h.pinched < 0 ? c.t : 0;
+        mem[k] = 0;
+      }
       else mem[k] = 0;
     };
   }
   const released = (c, h, finger) => {
     const t = c.mem[h.side]['p' + finger + 'rel'];
-    if (t && c.t - t < 0.45 && h.pinched < 0 && (h.ext[finger] > 0.5 || h.pose === 'open')) { c.mem[h.side]['p' + finger + 'rel'] = 0; return {}; }
+    if (t && c.t - t < 0.45 && h.pinched < 0 && (h.geometryFirst ? h.evidence.tips[finger] > 0.82 : h.ext[finger] > 0.5 || h.pose === 'open')) { c.mem[h.side]['p' + finger + 'rel'] = 0; return {}; }
     return null;
   };
   add({ id: 'pinch0', name: 'Index pinch → flick', hands: 1, prio: 55, rep: 2.2, how: 'Pinch index + thumb, then flick your fingers open',
@@ -211,7 +223,14 @@
   add({ id: 'pinch2', name: 'Ring pinch → flick', hands: 1, prio: 53, rep: 2.2, how: 'Pinch ring finger + thumb, then flick open',
     track: pinchTrack(2), detect: (c, h) => released(c, h, 2) });
   add({ id: 'pinch3', name: 'Pinky pinch (hold)', hands: 1, prio: 52, rep: 2.2, how: 'Pinch pinky + thumb and hold a moment',
-    detect: (c, h) => h.pinched === 3 && h.pinchT > 0.25 ? {} : null });
+    track(c, h, mem) { if (!h || h.pinched !== 3) mem.pinkyCast = false; },
+    detect(c, h) {
+      const mem = c.mem[h.side];
+      if (h.pinched !== 3 || h.pinchT <= 0.25 || mem.pinkyCast) return null;
+      mem.pinkyCast = true;
+      return {};
+    },
+  });
 
   add({
     id: 'stab', name: 'Two-finger pull & stab', hands: 1, prio: 95, push: true, rep: 4,
@@ -255,6 +274,77 @@
 
   GAME.GESTURES = GS;
   GAME.GESTURE_BY_ID = Object.fromEntries(GS.map(g => [g.id, g]));
+  // Variants for a keyboard left hand. All three elements use this same map.
+  const single = GAME.GESTURE_BY_ID;
+  const high = (c, h) => c.hist(h.side, 0.7).some(sample => sample.y < -0.72);
+  GAME.SOLO_GESTURES = {
+    twin: {
+      hands: 1, name: 'Power punch', modifier: true,
+      how: 'Hold F with your left hand and punch forward',
+      detect: (c, h) => single.punch.detect(c, h),
+    },
+    stance: {
+      hands: 1, name: 'Power stance', modifier: true,
+      how: 'Hold F and keep your right palm facing forward',
+      track: single.palm.track, keep: single.palm.keep, detect: single.palm.detect,
+    },
+    spread: {
+      hands: 1, name: 'Low sweep',
+      how: 'Sweep your open hand sideways with the palm facing down',
+      detect: (c, h) => isOpen(h) && h.palmN[1] < -0.48 &&
+        Math.abs(h.vel.x) > 2.3 * c.K && Math.abs(h.vel.x) > 1.6 * Math.abs(h.vel.y) ? {} : null,
+    },
+    slam: {
+      hands: 1, modifier: true,
+      how: 'Hold F, raise your right fist to head height, then slam it down',
+      detect: (c, h) => isFist(h) && h.vel.y > 2.7 * c.K && h.vz < 1.3 && high(c, h) ? {} : null,
+    },
+    raise: {
+      hands: 1,
+      how: 'Hold your palm up at shoulder height until it charges, then throw forward',
+      track(c, h, mem, dt) {
+        const ready = h && isOpen(h) && h.palmN[1] > 0.48 && h.rel.y < -0.37 && h.speed < 1.2;
+        mem.raiseTime = ready ? (mem.raiseTime || 0) + dt : 0;
+      },
+      detect: (c, h) => c.mem[h.side].raiseTime > 0.32 ? {} : null,
+      keep(c, ev) {
+        const h = c.R;
+        if (!h) return false;
+        if (!h.stale && h.vz > 1.35 * c.K) { ev.thrown = true; return false; }
+        ev.heldT = (ev.heldT || 0) + c.dt;
+        return !ev.thrown && ev.heldT < 6 && h.rel.y < 0.12;
+      },
+    },
+    stab: {
+      name: 'Two-finger thrust', track: null,
+      how: 'Extend index and middle fingers, then thrust forward',
+      detect: (c, h) => twoFinger(h) && h.vz > 1.6 * c.K && h.reach > 0.12 &&
+        c.hist('R', 0.15).slice(0, -1).some(frame => frame.vz > 0.7) ? {} : null,
+    },
+    thrust: {
+      hands: 1, name: 'Downward thrust',
+      how: 'Drive your right fist down from chest height and hold it low',
+      // |vz| small: pulling the fist back toward you also drops it in the image
+      detect: (c, h) => isFist(h) && h.vel.y > 2.3 * c.K && h.vz < 1 && h.vz > -2.5 &&
+        h.rel.y > 0.1 && !high(c, h) && travelY(c, h) > 0.35 && Math.abs(h.rollRate) < 3 &&
+        (c.hist(h.side, 0.12).slice(-2, -1)[0]?.vy ?? 0) > 1.2 * c.K ? {} : null,
+      keep: c => !!c.R && isFist(c.R) && c.R.rel.y > 0.18,
+    },
+    press: {
+      hands: 1,
+      how: 'Open your right hand, palm down, and press down slowly',
+      track(c, h, mem, dt) {
+        const down = h && isOpen(h) && h.palmN[1] < -0.48 && h.vel.y > 0.18 &&
+          h.vel.y < 2.3 * c.K && Math.abs(h.vel.x) < 0.8;
+        mem.pressTime = down ? (mem.pressTime || 0) + dt : 0;
+      },
+      detect(c, h) {
+        if (c.mem[h.side].pressTime < 0.38) return null;
+        c.mem[h.side].pressTime = 0;
+        return {};
+      },
+    },
+  };
   // keyboard / list order (matches the move numbering in PROPOSAL.md)
   GAME.GESTURE_ORDER = ['punch', 'charge', 'twin', 'swipe', 'palm', 'push', 'stance', 'spread', 'uppercut', 'slam',
     'raise', 'circle', 'twist', 'pinch0', 'pinch1', 'pinch2', 'pinch3', 'stab', 'thrust', 'press'];

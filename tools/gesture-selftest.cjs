@@ -4,14 +4,14 @@ const fs = require('fs'), path = require('path');
 global.window = global; global.location = { search: '' };
 global.localStorage = { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = v; }, removeItem(k) { delete this._s[k]; } };
 global.performance = global.performance || { now: () => Date.now() };
-for (const f of ['core.js', 'sim.js']) eval(fs.readFileSync(path.join(__dirname, '../src/gesture', f), 'utf8'));
+for (const f of ['core.js', 'learn.js', 'sim.js']) eval(fs.readFileSync(path.join(__dirname, '../src/gesture', f), 'utf8'));
 const G = global.GESTURE;
 let fails = 0, t = 1000;
 const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
 function run(engine, s, n = 12) { let st; for (let i = 0; i < n; i++) { t += 33; st = engine.process(G.simFrame(s, t)); } return st; }
 const base = () => Object.assign(G.simDefaults(), { noise: 0 });
 
-for (const pose of ['open', 'fist', 'thwip', 'point']) {
+for (const pose of ['open', 'fist', 'two', 'point']) {
   const e = new G.Engine(), s = base();
   s.R = { pose, x: 0.15, y: -0.05, f: 0.25, tilt: 0.4 };
   s.L = { pose, x: -0.15, y: -0.05, f: 0.25, tilt: 0.4 };
@@ -19,11 +19,11 @@ for (const pose of ['open', 'fist', 'thwip', 'point']) {
   ok(st.hands.R && st.hands.R.pose === pose, `R pose ${pose} -> ${st.hands.R && st.hands.R.pose} curl ${st.hands.R && st.hands.R.curl.map(c => c.toFixed(2))}`);
   ok(st.hands.L && st.hands.L.pose === pose, `L pose ${pose} -> ${st.hands.L && st.hands.L.pose}`);
 }
-{ // thwip pointed at the camera (tilt ~ 1.3) still reads as thwip
+{ // A two-finger point is still recognized when tilted toward the camera.
   const e = new G.Engine(), s = base();
-  s.R = { pose: 'thwip', x: 0.1, y: 0.0, f: 0.5, tilt: 1.3 }; s.L = null;
+  s.R = { pose: 'two', x: 0.1, y: 0.0, f: 0.5, tilt: 1.3 }; s.L = null;
   const st = run(e, s);
-  ok(st.hands.R && st.hands.R.pose === 'thwip', `thwip tilted at camera -> ${st.hands.R && st.hands.R.pose}`);
+  ok(st.hands.R && st.hands.R.pose === 'two', `two fingers tilted at camera -> ${st.hands.R && st.hands.R.pose}`);
 }
 { // reach: hand forward → larger reach; sides map correctly
   const e = new G.Engine(), s = base();
@@ -56,6 +56,15 @@ for (const pose of ['open', 'fist', 'thwip', 'point']) {
   ok(st.hands.L.palmN[2] < -0.8, `L palm faces screen -> palmN ${st.hands.L.palmN.map(v => v.toFixed(2))}`);
   s.R = { pose: 'point', x: 0.15, y: 0, f: 0.4, tilt: Math.PI / 2 }; st = run(e, s);
   ok(st.hands.R.dir[2] < -0.8, `pointing at screen -> dir ${st.hands.R.dir.map(v => v.toFixed(2))}`);
+}
+for (const pose of G.SHAPES) {
+  const e = new G.Engine();
+  e.keyboardMode = true;
+  const s = base();
+  s.L = null;
+  s.R.pose = pose;
+  const { R } = run(e, s, 24).hands;
+  ok(R.shape === pose, `right-hand geometry distinguishes ${pose} (${R.shape})`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

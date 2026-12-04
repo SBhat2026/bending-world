@@ -91,7 +91,7 @@
     const sw = 0.012;
     pos.push(-sw, 0, 0, sw, 0, 0, -sw, 0.92, 0, sw, 0.92, 0); part.push(0, 0, 0, 0);
     idx.push(0, 1, 3, 0, 3, 2);
-    const o = new THREE.IcosahedronGeometry(0.075, 0).toNonIndexed();
+    const o = new THREE.IcosahedronGeometry(0.075, 0);
     const pa = o.attributes.position;
     const b = pos.length / 3;
     for (let i = 0; i < pa.count; i++) { pos.push(pa.getX(i) * 1.2, pa.getY(i) * 0.8, pa.getZ(i) * 1.2); part.push(1); idx.push(b + i); }
@@ -163,7 +163,7 @@
         const lush = 0.5 + 0.5 * T.n2.n2(x / 23, z / 23);
         let h = (0.26 + rnd() * 0.34) * (0.6 + lush * 0.75);
         const nrm = T.normalAt(x, z);
-        if (y < T.WATER + 0.55 || y > 24 || nrm.y < 0.66) h = 0;
+        if (y < T.WATER + 0.55 || y > 24 || nrm.y < 0.66 || T.lane(x, z) > 0.48) h = 0;
         for (const hs of houses) if (Math.hypot(hs.x - x, hs.z - z) < hs.rad - 1.4) { h = 0; break; }
         bp[k * 3] = x; bp[k * 3 + 1] = y - 0.03; bp[k * 3 + 2] = z;
         bd[k * 4] = h; bd[k * 4 + 1] = rnd() * 6.283; bd[k * 4 + 2] = rnd(); bd[k * 4 + 3] = rnd() * 6.283;
@@ -173,7 +173,8 @@
       // flowers: clumped in patches where a slow noise is high
       const fp = F.iPos.array, fd = F.iData.array, fc = F.iCol.array;
       const patch = T.n3.n2((cx + 0.5) * CELL / 34, (cz + 0.5) * CELL / 34);
-      const want = Math.round(FLOWERS * Math.min(1, Math.max(0.15, patch * 1.4 + 0.45)));
+      const verge = Math.abs((cx + 0.5) * CELL - T.laneX((cz + 0.5) * CELL)) < 8 && cz < 1 && cz > -13;
+      const want = verge ? FLOWERS : Math.round(FLOWERS * Math.min(1, Math.max(0.15, patch * 1.4 + 0.45)));
       const hue = FLOWER_COL[Math.floor(this._hash(cx >> 1, cz >> 1, 7) * FLOWER_COL.length)];
       const hue2 = FLOWER_COL[Math.floor(this._hash(cx, cz, 3) * FLOWER_COL.length)];
       const ax = cx * CELL + rnd() * CELL, az = cz * CELL + rnd() * CELL;
@@ -184,7 +185,7 @@
         const z = sp < CELL ? az + (rnd() - 0.5) * sp * 2 : cz * CELL + rnd() * CELL;
         const y = T.surface(x, z);
         let h = 0.45 + rnd() * 0.35;
-        if (i >= want || y < T.WATER + 0.6 || y > 22 || T.normalAt(x, z).y < 0.85) h = 0;
+        if (i >= want || T.lane(x, z) > 0.3 || y < T.WATER + 0.6 || y > 22 || T.normalAt(x, z).y < 0.85) h = 0;
         for (const hs of houses) if (Math.hypot(hs.x - x, hs.z - z) < hs.rad - 1.4) { h = 0; break; }
         fp[k * 3] = x; fp[k * 3 + 1] = y - 0.02; fp[k * 3 + 2] = z;
         fd[k * 4] = h; fd[k * 4 + 1] = rnd() * 6.283; fd[k * 4 + 2] = rnd(); fd[k * 4 + 3] = rnd() * 6.283;

@@ -1,164 +1,239 @@
-// First-person 3D hands that mirror the player's real hands.
-// Rendered as an overlay pass (own scene, own near plane, depth cleared) so they
-// never clip into a wall the camera is pressed against, then the world-space
-// helpers let the game shoot webs / spells from where the hand appears.
+// A welded hand surface. Landmark-driven palm and finger rings form the
+// control cage, and a subdivision pass rounds the knuckles and finger webs.
 (function () {
-  const G = window.GESTURE = window.GESTURE || {};
-  const HB = G.HAND.BONES;
-  const PALM = [0, 1, 5, 9, 13, 17];
-  const TIPS = new Set([4, 8, 12, 16, 20]);
+  const G = window.GESTURE;
+  const V = THREE.Vector3;
+  const color = hex => new THREE.Color(hex).convertSRGBToLinear();
+  const AXIS = new V(0, 1, 0);
 
-  const STYLES = {
-    spidey: { glove: 0xc8161d, palm: 0xb3141a, joint: 0x1a1a24, band: 0x9aa3ad, rough: 0.55, metal: 0.05 },
-    bender: { glove: 0xd9a27a, palm: 0xcf9670, joint: 0xc48a63, band: 0x2f5d8a, rough: 0.7, metal: 0 },
-    wizard: { glove: 0x2b2238, palm: 0x241c30, joint: 0x3a2f4d, band: 0xc9a24a, rough: 0.6, metal: 0.1, tipGlow: 0x8fd3ff },
-  };
+  class HandSkin {
+    constructor(side) {
+      this.points = [];
+      const vertex = () => { this.points.push(new V()); return this.points.length - 1; };
+      const faces = [];
+      this.rows = Array.from({ length: 3 }, () => Array.from({ length: 5 }, () => [vertex(), vertex()]));
+      const [wrist, middle, knuckles] = this.rows;
+      for (let i = 0; i < 4; i++) {
+        for (let row = 0; row < 2; row++) {
+          const [a, b] = [this.rows[row], this.rows[row + 1]];
+          faces.push([a[i][0], a[i + 1][0], b[i + 1][0], b[i][0]]);
+          faces.push([a[i][1], b[i][1], b[i + 1][1], a[i + 1][1]]);
+        }
+        faces.push([wrist[i][0], wrist[i][1], wrist[i + 1][1], wrist[i + 1][0]]);
+      }
+      faces.push([wrist[0][0], middle[0][0], middle[0][1], wrist[0][1]]);
+      for (const [a, b] of [[wrist, middle], [middle, knuckles]]) {
+        faces.push([a[4][0], a[4][1], b[4][1], b[4][0]]);
+      }
+      this.fingers = [];
+      const finger = (socket, chain, width) => {
+        const rings = [socket];
+        for (let i = 0; i < 4; i++) {
+          const a = rings[i], b = Array.from({ length: 4 }, vertex);
+          for (let j = 0; j < 4; j++) faces.push([a[j], a[(j + 1) % 4], b[(j + 1) % 4], b[j]]);
+          rings.push(b);
+        }
+        faces.push(rings[4].slice());
+        this.fingers.push({ rings, chain, width });
+      };
+      for (let i = 0; i < 4; i++) {
+        const start = 5 + 4 * i;
+        finger([knuckles[i][0], knuckles[i + 1][0], knuckles[i + 1][1], knuckles[i][1]],
+          [start, start + 1, start + 2, start + 3], [0.175, 0.18, 0.167, 0.14][i]);
+      }
+      finger([middle[0][0], knuckles[0][0], knuckles[0][1], middle[0][1]], [1, 2, 3, 4], 0.19);
+      // Subdivide the indexed cage once per update, keeping all shared edges welded.
+      const edges = new Map();
+      this.adjacency = this.points.map(() => ({ faces: [], edges: [] }));
+      const triangles = [];
+      this.facePoints = faces.map(() => new V());
+      this.faces = faces;
+      const firstFace = this.points.length;
+      faces.forEach((face, fi) => {
+        const ids = face.map((a, i) => {
+          const b = face[(i + 1) % face.length];
+          const key = a < b ? a + ',' + b : b + ',' + a;
+          if (!edges.has(key)) {
+            const edge = { a, b, faces: [], point: new V(), id: firstFace + faces.length + edges.size };
+            edges.set(key, edge);
+            this.adjacency[a].edges.push(edge);
+            this.adjacency[b].edges.push(edge);
+          }
+          const edge = edges.get(key);
+          edge.faces.push(fi);
+          this.adjacency[a].faces.push(fi);
+          return edge.id;
+        });
+        face.forEach((a, i) => {
+          const b = ids[i], c = firstFace + fi, d = ids[(i + face.length - 1) % face.length];
+          if (side === 'R') triangles.push(a, b, c, a, c, d);
+          else triangles.push(a, c, b, a, d, c);
+        });
+      });
+      this.edges = [...edges.values()];
+      this.geometry = new THREE.BufferGeometry();
+      this.geometry.setIndex(triangles);
+      this.position = new THREE.BufferAttribute(new Float32Array((firstFace + faces.length + edges.size) * 3), 3);
+      this.position.setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute('position', this.position);
+      this.scratch = Array.from({ length: 13 }, () => new V());
+    }
+
+    update(p) {
+      const [along, across, normal, left, right, point, tangent, x, z, ref, centre, avg, face] = this.scratch;
+      along.subVectors(p[9], p[0]);
+      const size = Math.max(0.045, along.length());
+      along.normalize();
+      across.subVectors(p[17], p[5]).normalize();
+      normal.crossVectors(across, along).normalize();
+      if (normal.lengthSq() < 0.5) return;
+      left.copy(p[5]).addScaledVector(across, -0.11 * size);
+      right.copy(p[17]).addScaledVector(across, 0.09 * size);
+      for (let i = 0; i < 5; i++) {
+        if (i === 0) point.copy(left);
+        else if (i === 4) point.copy(right);
+        else point.copy(p[1 + 4 * i]).lerp(p[5 + 4 * i], 0.5);
+        const [w, m, k] = this.rows.map(row => row[i]);
+        for (let j = 0; j < 2; j++) {
+          const sign = j === 0 ? 1 : -1;
+          this.points[w[j]].copy(p[0]).addScaledVector(along, -0.31 * size)
+            .addScaledVector(across, (i - 2) * 0.13 * size).addScaledVector(normal, sign * size * 0.14);
+          this.points[m[j]].copy(this.points[w[j]]).lerp(point, 0.57)
+            .addScaledVector(across, i === 0 ? -size * 0.09 : 0).addScaledVector(normal, sign * size * 0.15);
+          this.points[k[j]].copy(point).addScaledVector(normal, sign * size * 0.12);
+        }
+      }
+      for (const { rings, chain, width } of this.fingers) {
+        const start = rings[0];
+        ref.subVectors(this.points[start[1]], this.points[start[0]]).normalize();
+        for (let i = 0; i < 4; i++) {
+          const a = p[chain[i]];
+          tangent.subVectors(p[chain[Math.min(i + 1, 3)]], p[chain[Math.max(i - 1, 0)]]).normalize();
+          x.copy(ref).addScaledVector(tangent, -ref.dot(tangent));
+          if (x.lengthSq() < 0.04) x.crossVectors(tangent, normal);
+          x.normalize();
+          ref.copy(x);
+          z.crossVectors(x, tangent).normalize();
+          centre.copy(a);
+          if (i === 0) centre.lerp(p[chain[1]], 0.28);
+          if (i === 3) centre.addScaledVector(tangent, size * 0.035);
+          const r = size * width * [1, 0.88, 0.76, 0.48][i];
+          for (let j = 0; j < 4; j++) {
+            this.points[rings[i + 1][j]].copy(centre).addScaledVector(x, (j === 1 || j === 2 ? 1 : -1) * r)
+              .addScaledVector(z, (j < 2 ? 1 : -1) * r * 0.83);
+          }
+        }
+      }
+      // Catmull–Clark positions preserve the soft contour while the cage bends.
+      const offset = this.points.length;
+      this.faces.forEach((ids, i) => {
+        face.set(0, 0, 0);
+        for (const j of ids) face.add(this.points[j]);
+        this.facePoints[i].copy(face).divideScalar(ids.length);
+        this.position.setXYZ(offset + i, ...this.facePoints[i]);
+      });
+      for (const edge of this.edges) {
+        edge.point.copy(this.points[edge.a]).add(this.points[edge.b]);
+        for (const fi of edge.faces) edge.point.add(this.facePoints[fi]);
+        edge.point.divideScalar(2 + edge.faces.length);
+        this.position.setXYZ(edge.id, ...edge.point);
+      }
+      this.points.forEach((v, i) => {
+        const { faces, edges } = this.adjacency[i];
+        const n = edges.length;
+        avg.set(0, 0, 0);
+        for (const fi of faces) avg.add(this.facePoints[fi]);
+        avg.divideScalar(n);
+        for (const e of edges) avg.addScaledVector(this.points[e.a === i ? e.b : e.a], 1 / n);
+        avg.addScaledVector(v, n - 2).divideScalar(n);
+        this.position.setXYZ(i, ...avg);
+      });
+      this.position.needsUpdate = true;
+      this.geometry.computeVertexNormals();
+    }
+  }
 
   class HandRig {
-    constructor(style = 'spidey', opts = {}) {
-      this.style = STYLES[style] || STYLES.spidey;
-      this.scale = opts.scale || 1.0;
+    constructor() {
       this.scene = new THREE.Scene();
       this.camera = new THREE.PerspectiveCamera(60, 1, 0.02, 30);
-      this.scene.add(this.camera);
-      // lights ride the camera so the hands read the same whatever you face
-      this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3028, 0.9));
-      const key = new THREE.DirectionalLight(0xffffff, 1.1);
-      key.position.set(0.4, 1, 0.6);
-      this.camera.add(key);
-      const rim = new THREE.DirectionalLight(0x9fb8ff, 0.5);
-      rim.position.set(-0.5, 0.2, -1);
-      this.camera.add(rim);
-      this.hands = { L: this._build('L'), R: this._build('R') };
-      this.camera.add(this.hands.L.group, this.hands.R.group);
-      this._v = new THREE.Vector3(); this._q = new THREE.Quaternion();
-      this._up = new THREE.Vector3(0, 1, 0);
-      this.visible = true;
+      this.scene.add(this.camera, new THREE.HemisphereLight(0xffefe2, 0x9dabbc, 0.85));
+      const key = new THREE.DirectionalLight(0xffefe2, 1.18);
+      key.position.set(-0.4, 1, 0.6);
+      this.camera.add(key, key.target);
+      key.target.position.z = -1;
+      this.hands = { L: this.build('L'), R: this.build('R') };
+      this.tmp = new V();
     }
 
-    setEnvironment(env) { this.scene.environment = env; }
-
-    _build(side) {
-      const S = this.style;
-      // hex colours are authored in sRGB; materials want linear
-      const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+    build(side) {
+      const skin = new HandSkin(side);
+      const mesh = new THREE.Mesh(skin.geometry, new THREE.MeshStandardMaterial({
+        color: color(0xd8a384), roughness: 0.72, side: THREE.DoubleSide,
+      }));
+      mesh.frustumCulled = false;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.023, 0.032, 20),
+        new THREE.MeshStandardMaterial({ color: color(0xc0461a), roughness: 0.63 }));
       const group = new THREE.Group();
-      const gloveM = new THREE.MeshStandardMaterial({ color: C(S.glove), roughness: S.rough, metalness: S.metal });
-      const jointM = new THREE.MeshStandardMaterial({ color: C(S.joint), roughness: S.rough, metalness: S.metal });
-      const tipM = S.tipGlow
-        ? new THREE.MeshStandardMaterial({ color: C(S.tipGlow), emissive: C(S.tipGlow), emissiveIntensity: 1.4 })
-        : gloveM;
-      const sph = new THREE.SphereGeometry(1, 14, 10);
-      const cyl = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
-      const joints = [], bones = [];
-      for (let i = 0; i < 21; i++) {
-        const m = new THREE.Mesh(sph, TIPS.has(i) ? tipM : (i === 0 ? gloveM : jointM));
-        const r = 1.2 * (i === 0 ? 0.016 : TIPS.has(i) ? 0.0088 : ([1, 5, 9, 13, 17].includes(i) ? 0.0115 : 0.0098));
-        m.scale.setScalar(r * this.scale);
-        m.userData.r = r;
-        group.add(m); joints.push(m);
-      }
-      for (const [a, b] of HB) {
-        const m = new THREE.Mesh(cyl, gloveM);
-        const palmBone = (a === 0 || [5, 9, 13].includes(a) && [9, 13, 17].includes(b));
-        m.userData.r = 1.2 * (palmBone ? 0.012 : 0.0094) * this.scale;
-        group.add(m); bones.push({ m, a, b });
-      }
-      // palm: a fan of triangles over wrist + knuckles, both faces
-      const pg = new THREE.BufferGeometry();
-      pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PALM.length * 3), 3));
-      pg.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]);
-      const palm = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({
-        color: C(S.palm), roughness: S.rough, metalness: S.metal, side: THREE.DoubleSide }));
-      group.add(palm);
-      // wrist band / web-shooter / bracer
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.022, 18),
-        new THREE.MeshStandardMaterial({ color: C(S.band), roughness: 0.35, metalness: 0.6 }));
-      group.add(band);
+      group.add(mesh, band);
       group.visible = false;
-      return { side, group, joints, bones, palm, band, pos: new THREE.Vector3(), lost: 9,
-               pts: Array.from({ length: 21 }, () => new THREE.Vector3()), has: false };
+      this.camera.add(group);
+      return { skin, band, group, pos: new V(), pts: Array.from({ length: 21 }, () => new V()), has: false };
     }
 
-    // Copy the game camera so the overlay lines up with the world exactly.
     sync(mainCam) {
       const c = this.camera;
-      c.fov = mainCam.fov; c.aspect = mainCam.aspect;
+      c.fov = mainCam.fov;
+      c.aspect = mainCam.aspect;
       c.updateProjectionMatrix();
-      mainCam.updateMatrixWorld();
-      mainCam.matrixWorld.decompose(c.position, c.quaternion, this._v);
+      mainCam.matrixWorld.decompose(c.position, c.quaternion, this.tmp);
       c.updateMatrixWorld(true);
     }
 
     update(state, dt) {
       for (const side of ['L', 'R']) {
-        const H = this.hands[side];
-        const h = state && state.hands ? state.hands[side] : null;
-        if (!h || !h.wf) {
-          H.lost += dt;
-          if (H.lost > 0.25) { H.group.visible = false; H.has = false; }
-          continue;
+        const rig = this.hands[side];
+        const h = state?.hands[side];
+        rig.group.visible = rig.has = !!h?.wf;
+        if (!rig.has) continue;
+        const desired = this.tmp.fromArray(G.handLocalPos(h));
+        const lowerEdge = desired.z * Math.tan(this.camera.fov * Math.PI / 360);
+        desired.y = Math.max(lowerEdge * 0.72, desired.y * 0.82 + 0.035);
+        if (!rig.wasVisible) rig.pos.copy(desired);
+        else rig.pos.lerp(desired, Math.min(1, dt * 24));
+        const centre = this.tmp.set(0, 0, 0);
+        for (const i of [0, 5, 9, 13, 17]) {
+          const [x, y, z] = h.wf[i];
+          centre.x += x / 5; centre.y += y / 5; centre.z += z / 5;
         }
-        H.lost = 0;
-        const lp = G.handLocalPos(h);
-        const target = this._v.set(lp[0], lp[1], lp[2]);
-        if (!H.has) H.pos.copy(target);
-        else H.pos.lerp(target, Math.min(1, dt * 22));
-        H.has = true;
-        H.group.visible = this.visible;
-        // centre the metric hand on the palm so it sits where the image says
-        const wf = h.wf;
-        let cx = 0, cy = 0, cz = 0;
-        for (const i of [0, 5, 9, 13, 17]) { cx += wf[i][0]; cy += wf[i][1]; cz += wf[i][2]; }
-        cx /= 5; cy /= 5; cz /= 5;
-        const s = this.scale;
-        for (let i = 0; i < 21; i++) {
-          H.pts[i].set(H.pos.x + (wf[i][0] - cx) * s, H.pos.y + (wf[i][1] - cy) * s, H.pos.z + (wf[i][2] - cz) * s);
-          H.joints[i].position.copy(H.pts[i]);
-        }
-        for (const b of H.bones) {
-          const pa = H.pts[b.a], pb = H.pts[b.b];
-          const d = this._v.subVectors(pb, pa);
-          const L = d.length() || 1e-4;
-          b.m.position.copy(pa).addScaledVector(d, 0.5);
-          b.m.scale.set(b.m.userData.r, L, b.m.userData.r);
-          b.m.quaternion.setFromUnitVectors(this._up, d.multiplyScalar(1 / L));
-        }
-        const pa = H.palm.geometry.attributes.position;
-        PALM.forEach((idx, k) => pa.setXYZ(k, H.pts[idx].x, H.pts[idx].y, H.pts[idx].z));
-        pa.needsUpdate = true;
-        H.palm.geometry.computeVertexNormals();
-        H.palm.geometry.computeBoundingSphere();
-        // band sits just behind the wrist, along the forearm
-        const fwd = this._v.subVectors(H.pts[9], H.pts[0]).normalize();
-        H.band.position.copy(H.pts[0]).addScaledVector(fwd, -0.025 * s);
-        H.band.quaternion.setFromUnitVectors(this._up, fwd);
-        H.band.scale.setScalar(s);
+        for (let i = 0; i < 21; i++) rig.pts[i].fromArray(h.wf[i]).sub(centre).add(rig.pos);
+        rig.skin.update(rig.pts);
+        const axis = this.tmp.subVectors(rig.pts[9], rig.pts[0]).normalize();
+        rig.band.position.copy(rig.pts[0]).addScaledVector(axis, -0.023);
+        rig.band.quaternion.setFromUnitVectors(AXIS, axis);
       }
+      for (const rig of Object.values(this.hands)) rig.wasVisible = rig.has;
     }
 
     render(renderer) {
-      const ac = renderer.autoClear;
+      const clear = renderer.autoClear;
       renderer.autoClear = false;
       renderer.clearDepth();
       renderer.render(this.scene, this.camera);
-      renderer.autoClear = ac;
+      renderer.autoClear = clear;
     }
 
-    // where a landmark of the on-screen hand is, in world space
-    worldPoint(side, idx, out) {
-      const H = this.hands[side];
-      if (!H.has) return null;
-      out = out || new THREE.Vector3();
-      return out.copy(H.pts[idx]).applyMatrix4(this.camera.matrixWorld);
+    worldPoint(side, i, out = new V()) {
+      const rig = this.hands[side];
+      return rig.has ? out.copy(rig.pts[i]).applyMatrix4(this.camera.matrixWorld) : null;
     }
-    // a camera-local direction (e.g. the index finger) turned into world space
-    worldDir(localDir, out) {
-      out = out || new THREE.Vector3();
-      return out.set(localDir[0], localDir[1], localDir[2]).applyQuaternion(this.camera.quaternion).normalize();
+
+    worldDir(localDir, out = new V()) {
+      return out.fromArray(localDir).applyQuaternion(this.camera.quaternion).normalize();
     }
+
     isShown(side) { return this.hands[side].has; }
   }
+
   G.HandRig = HandRig;
-  G.HAND_STYLES = STYLES;
 })();

@@ -168,7 +168,7 @@
     reset() {
       this.probs = null;
       for (const f of this.pinchF) f.reset();
-      this.pinched = -1; this.pinchG = -1; this.pinchTG = 0; this.roll = null; this.rollRate = 0; this.trail.length = 0;
+      this.pinched = -1; this.pinchedC = -1; this.pinchTC = 0; this.pinchCandidate = null; this.pinchCandidateN = 0; this.pinchG = -1; this.pinchTG = 0; this.roll = null; this.rollRate = 0; this.trail.length = 0;
       this.imgF.reset(); this.worldF.reset(); this.depthF.reset();
       for (const f of this.curlF) f.reset();
       this.prev = null; this.vz = 0; this.vel = { x: 0, y: 0 };
@@ -257,7 +257,7 @@
             const prev = tr.pose; tr.pose = 'none'; tr.cand = 'none'; tr.candN = 0;
             if (prev !== 'none') this.emit('pose', side, 'none', prev);
           }
-          out[side] = tr.present && tr.last ? tr.last : null;
+          out[side] = tr.present && tr.last ? { ...tr.last, stale: true } : null;
         }
       }
 
@@ -348,7 +348,19 @@
       }
       const code = tr.bits.join('');
       let cand, shape = null;
-      if (this.shapeModel) {
+      const features = this.keyboardMode && G.shapeFeatures ? G.shapeFeatures(world) : null;
+      const evidence = features && G.shapeEvidence(features, this.calib.shapeCuts);
+      if (this.keyboardMode && evidence) {
+        // Live casting uses geometry for open, fist and point; the personal
+        // model helps resolve close fingertip contacts.
+        const r = this.shapeModel && !evidence.fist && !evidence.open && !evidence.point &&
+          !evidence.two && evidence.pinch < 0 && Math.min(...evidence.tips) < 0.72
+          ? this.shapeModel.predict(features) : null;
+        shape = G.resolveShape(evidence, r ? r.label : 'relaxed',
+          r && r.d1 <= this.shapeModel.reject ? r.p : 0);
+        tr.shape = shape; tr.shapeP = r ? r.p : 1;
+        cand = shape === 'relaxed' ? 'other' : shape.startsWith('pinch') ? 'pinch' : shape;
+      } else if (this.shapeModel) {
         // personal classifier: smoothed class probabilities with hysteresis
         const r = this.shapeModel.predict(G.shapeFeatures(world));
         const P = tr.probs || (tr.probs = {});
@@ -389,14 +401,17 @@
       const z = zRaw === null ? (tr.last ? tr.last.z : 1) : tr.depthF.filter(zRaw, t);
       const torsoZ = body.present ? body.torsoZ : SHOULDER_M / sw * W;
       const reachRaw = torsoZ - z;
-      const reach = clamp((reachRaw - c.r0) / ((c.r1 - c.r0) || 0.5), -0.3, 1.3);
+      const depth = (reachRaw - c.r0) / (this.keyboardMode ? Math.max(0.34, c.r1 - c.r0) : (c.r1 - c.r0) || 0.5);
+      const reach = clamp(depth, -0.3, 1.3);
 
       // velocities: screen-plane in shoulder widths / s, reach per second
       if (tr.prev) {
         const k = Math.min(1, dt * 18);
         tr.vel.x += ((rel.x - tr.prev.rel.x) / dt - tr.vel.x) * k;
         tr.vel.y += ((rel.y - tr.prev.rel.y) / dt - tr.vel.y) * k;
-        tr.vz += ((reach - tr.prev.reach) / dt - tr.vz) * k;
+        // A clipped display reach previously made forward motion vanish at full extension.
+        const vz = this.keyboardMode ? clamp((depth - tr.prev.depth) / dt, -15, 15) : (reach - tr.prev.reach) / dt;
+        tr.vz += (vz - tr.vz) * k;
       }
 
       // orientation, FPV local. Palm normal sign depends on handedness.
@@ -434,7 +449,12 @@
           // pinch (tips touching, other fingers out) still counts if it disagrees
           const pf = /^pinch(\d)$/.exec(shape);
           let want = pf ? +pf[1] : -1;
-          if (want < 0 && tr.pinchG >= 0 && pinch[tr.pinchG] < 0.24 && shape !== 'fist') want = tr.pinchG;
+          if (this.keyboardMode) {
+            if (tr.pinchCandidate === want) tr.pinchCandidateN++;
+            else { tr.pinchCandidate = want; tr.pinchCandidateN = 1; }
+            if (tr.pinchCandidateN < 2) want = tr.pinchedC ?? -1;
+          }
+          if (!this.keyboardMode && want < 0 && tr.pinchG >= 0 && pinch[tr.pinchG] < 0.24 && shape !== 'fist') want = tr.pinchG;
           if (want !== tr.pinchedC) { tr.pinchedC = want; tr.pinchTC = 0; } else tr.pinchTC = (tr.pinchTC || 0) + dt;
           tr.pinched = want; tr.pinchT = tr.pinchTC;
         }
@@ -489,12 +509,12 @@
         pinch, pinched: tr.pinched, pinchT: tr.pinchT, thumbOut: !!tr.thumbOut, thumbD,
         roll, rollRate: tr.rollRate, rollRaw: tr.rollRaw || 0, palmDir, tipRel, circle, sw, palmSz,
         side: tr.side, present: true, img, world, wf, curl, ext, bits: tr.bits.slice(),
-        pose, poseT: tr.poseT, rel, cx, cy, z, reach, reachRaw, shape: tr.shape || null, shapeP: tr.shapeP, trained: !!this.shapeModel,
+        pose, poseT: tr.poseT, rel, cx, cy, z, reach, reachRaw, shape: tr.shape || null, shapeP: tr.shapeP, trained: !!this.shapeModel, geometryFirst: !!this.keyboardMode, evidence,
         vel: { x: tr.vel.x, y: tr.vel.y }, vz: tr.vz,
         speed: Math.hypot(tr.vel.x, tr.vel.y), palmN, dir: idx, fingersDir,
         depthRatio: z / torsoZ,
       };
-      tr.prev = { rel, reach };
+      tr.prev = { rel, depth, reach };
       tr.last = st;
       return st;
     }
