@@ -396,7 +396,7 @@
       if (mode === 'practice') G.runCalibration({ engine: g.engine, tracker: src, TrackerClass: G.isSim ? G.SimSource : G.Tracker,
         skipCore: true, practice: movePractice(), title: 'Moves · practice', startLabel: 'Play', onDone: go, onCancel: () => { $('intro').style.display = ''; } });
       else if (mode === 'train' || !trained()) train({});
-      else if (mode === 'retrain') train({ sections: ['gestures', 'tune'] });
+      else if (mode === 'retrain') train({ sections: ['shapes', 'gestures', 'tune'] });
       else go();
     }
     $('startBtn').addEventListener('click', () => start('play'));

@@ -9,7 +9,7 @@
   const CASES = [
     { name: 'jab', want: 'jab', run: (s, i) => { s.R = open({ pose: 'fist', f: i < 10 ? 0.08 : lerp(0.08, 0.45, (i - 10) / 4) }); } },
     { name: 'twin', want: 'twin', run: (s, i) => { const f = i < 10 ? 0.08 : lerp(0.08, 0.45, (i - 10) / 4); s.R = open({ pose: 'fist', f }); s.L = open({ pose: 'fist', x: -0.2, f }); } },
-    { name: 'charged', want: 'charged', n: 50, run: (s, i) => { s.R = open({ pose: 'fist', f: i < 40 ? 0.02 : lerp(0.02, 0.45, (i - 40) / 4) }); } },
+    { name: 'charged', want: 'charged', n: 62, run: (s, i) => { s.R = open({ pose: 'fist', f: i < 52 ? 0.02 : lerp(0.02, 0.45, (i - 52) / 4) }); } },
     { name: 'whip', want: 'whip', run: (s, i) => { s.L = null; s.R = open({ tilt: 0.1, x: i < 10 ? 0.4 : lerp(0.4, -0.05, (i - 10) / 4) }); } },
     { name: 'shield', want: 'shield', run: (s, i) => { s.R = open({ tilt: 0, f: lerp(0.15, 0.34, i / 12) }); } },
     { name: 'burst', want: 'burst', run: (s, i) => { s.R = open({ tilt: 0, f: i < 10 ? 0.1 : i < 15 ? lerp(0.1, 0.45, (i - 10) / 4) : 0.12 }); } },

@@ -37,6 +37,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     def do_POST(self):
+        if self.path.split('?')[0] == '/upload':
+            # a training recording (raw landmarks only, no video) for offline tuning
+            n = int(self.headers.get('Content-Length') or 0)
+            if n <= 0 or n > 600_000_000:
+                self.send_error(413); return
+            data = self.rfile.read(n)
+            name = 'rec-' + time.strftime('%Y%m%d-%H%M%S') + '.json'
+            _write_atomic(os.path.join(TEL, name), data, 'wb')
+            print(f'saved recording {name} ({n / 1e6:.1f} MB)', flush=True)
+            self.send_response(200); self.send_header('Content-Type', 'text/plain'); self.end_headers()
+            self.wfile.write(name.encode()); return
         if self.path.split('?')[0] != '/telemetry':
             self.send_error(404); return
         n = int(self.headers.get('Content-Length') or 0)

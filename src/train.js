@@ -21,10 +21,11 @@
     point: ['☝️', 'Point', 'Index finger out, the rest curled.'],
     two: ['✌️', 'Two fingers', 'Index + middle out, the rest curled.'],
     pinch0: ['👌', 'Index pinch', 'Thumb tip on your INDEX fingertip, other fingers out.'],
-    pinch1: ['🤌', 'Middle pinch', 'Thumb tip on your MIDDLE fingertip (like a snap).'],
-    pinch2: ['🤏', 'Ring pinch', 'Thumb tip on your RING fingertip.'],
-    pinch3: ['🤙', 'Pinky pinch', 'Thumb tip on your PINKY tip.'],
+    pinch1: ['🤌', 'Middle pinch', 'Thumb tip on your MIDDLE fingertip (like a snap) — keep the other fingers out.'],
+    pinch2: ['🤏', 'Ring pinch', 'Thumb tip on your RING fingertip — keep the other fingers out.'],
+    pinch3: ['🤙', 'Pinky pinch', 'Thumb tip on your PINKY tip — keep the other fingers out.'],
   };
+  const SHAPE_NAMES = Object.fromEntries(Object.entries(SHAPE_TXT).map(([k, v]) => [k, v[1]]));
   const SECTIONS = [['setup', 'Setup'], ['head', 'Head'], ['eyes', 'Eyes'], ['shapes', 'Hand shapes'], ['gestures', 'Moves'], ['tune', 'Tune']];
 
   // ---------- step builders ----------
@@ -72,9 +73,9 @@
       { id: 'gazefree', sec: 'eyes', kind: 'gazefree', title: 'Eyes: free look', text: 'Look around the screen. The ring follows your eyes; small head moves fine-tune it. (Continues by itself.)', dur: 5 },
     ];
   }
-  function shapeSteps() {
+  function shapeSteps(only, pass0 = 0) {
     const out = [];
-    for (let pass = 0; pass < 2; pass++) for (const c of G.SHAPES) out.push({ id: 'shape-' + c + '-' + pass, sec: 'shapes', kind: 'shape', cls: c, pass, dur: 3.2 });
+    for (let pass = pass0; pass < pass0 + 2; pass++) for (const c of (only || G.SHAPES)) out.push({ id: 'shape-' + c + '-' + pass, sec: 'shapes', kind: 'shape', cls: c, pass: pass % 2, passId: pass, dur: 3.2 });
     return out;
   }
   function gestureSteps(only) {
@@ -177,7 +178,7 @@
       } else if (st.kind === 'gesture') {
         const gs = GAME.GESTURE_BY_ID[st.gid];
         const n = GAME.GESTURE_ORDER.indexOf(st.gid) + 1;
-        show(`Moves · ${n}/20`, gs.name, gs.how + '.<br><span class="trn-dim">' + spellsFor(st.gid) + '</span>');
+        show(`Moves · ${n}/20`, gs.name, gs.how + '.<br><span class="trn-dim">Keep your hands relaxed until GO, then do the move at your normal speed · ' + spellsFor(st.gid) + '</span>');
         S.phase = 'intro'; S.rep = 0; S.hits = 0; S.pt = 0;
         for (const w of rec.windows) if (w.g === st.gid) w.g = 'ignore';      // re-recording replaces old reps
         recording = true;
@@ -269,7 +270,8 @@
       S.t += dt;
       bar(S.t / st.dur);
       const hs = ['L', 'R'].map(s => state.hands[s]).filter(Boolean);
-      if (S.t > 0.6) for (const h of hs) if (h.world) rec.shapes.push({ f: G.shapeFeatures(h.world), y: st.cls });
+      // skip the first second (people are still forming the shape) and fast-moving frames (blurred landmarks)
+      if (S.t > 1.0) for (const h of hs) if (h.world && !(h.speed > 1.0)) rec.shapes.push({ f: G.shapeFeatures(h.world), y: st.cls, pass: st.passId ?? st.pass, ext: h.ext.slice() });
       $('.trn-live').innerHTML = hs.length ? `<span class="good">${hs.length === 2 ? 'Both hands ✓' : 'One hand — show both if you can'}</span>` : '<span class="bad">Show your hands</span>';
       if (S.t >= st.dur) {
         // the last shape step: train the classifier, use it from now on
@@ -335,10 +337,24 @@
     function report() {
       show('Done', 'Your setup', '');
       root.classList.add('reporting');
+      // dev server only: keep a copy of the raw landmark recording (no video) for offline tuning
+      if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !(tracker && tracker.deviceId === 'sim') && rec.frames.length > 300)
+        fetch('/upload', { method: 'POST', body: JSON.stringify({ rec, work, at: Date.now() }) }).catch(() => {});
       const gr = work.gestures && work.gestures.report;
       const sr = api.shapeResult || (work.shapes ? { acc: work.shapes.acc } : null);
       let html = '<div class="trn-rep">';
-      html += `<div>Hand shapes: <b>${sr && sr.acc !== null ? (sr.acc * 100).toFixed(0) + '%' : '—'}</b> held-out accuracy</div>`;
+      html += `<div>Hand shapes: <b>${sr && sr.acc !== null ? (sr.acc * 100).toFixed(0) + '%' : '—'}</b> (tested on the pass it didn't learn from)</div>`;
+      const pc = (sr && sr.perClass) || (work.shapes && work.shapes.perClass) || {};
+      const conf = (sr && sr.confusion) || (work.shapes && work.shapes.confusion) || {};
+      const weakShapes = Object.keys(pc).filter(c => c !== 'relaxed' && pc[c] !== null && pc[c] < 0.75);
+      api.weakShapes = weakShapes;
+      if (Object.keys(pc).length) {
+        html += '<div class="trn-shapes">' + G.SHAPES.filter(c => pc[c] !== undefined).map(c => {
+          const row = conf[c] || {}; const worst = Object.entries(row).filter(([k]) => k !== c).sort((a, b) => b[1] - a[1])[0];
+          const bad = weakShapes.includes(c);
+          return `<span class="${bad ? 'bad' : 'good'}" title="${worst ? 'mostly confused with ' + worst[0] : ''}">${SHAPE_NAMES[c] || c} ${pc[c] === null ? '—' : Math.round(pc[c] * 100) + '%'}${bad && worst ? ' → ' + (SHAPE_NAMES[worst[0]] || worst[0]) : ''}</span>`;
+        }).join(' · ') + '</div>';
+      }
       html += `<div>Gaze: <b>${work.gazeErr ? '~' + (work.gazeErr * 30).toFixed(1) + '°' : work.gaze ? 'trained' : '—'}</b></div>`;
       const weak = [];
       if (gr) {
@@ -362,7 +378,8 @@
       $('.trn-big').innerHTML = html;
       api.weak = weak;
       $('.trn-actions').innerHTML = `<button class="pri" data-a="finish">${opts.startLabel || 'Play'}</button>` +
-        (weak.length && rec.frames.length ? `<button data-a="redo">Redo ${weak.length} weak gesture${weak.length > 1 ? 's' : ''}</button>` : '');
+        ((weak.length && rec.frames.length) || weakShapes.length ? `<button data-a="redo">Redo ${[weakShapes.length ? weakShapes.length + ' shape' + (weakShapes.length > 1 ? 's' : '') : '', weak.length ? weak.length + ' move' + (weak.length > 1 ? 's' : '') : ''].filter(Boolean).join(' + ')}</button>` : '');
+      if (!rec.frames.length) api.weak = [];
       bar(1);
     }
 
@@ -373,11 +390,18 @@
       else if (a === 'skipsec') { const sec = steps[si] && steps[si].sec; while (si + 1 < steps.length && steps[si + 1].sec === sec && steps[si + 1].kind !== 'report') si++; next(); }
       else if (a === 'cancel') close(false);
       else if (a === 'finish') close(true);
-      else if (a === 'redo') redo(api.weak);
+      else if (a === 'redo') redo(api.weak, api.weakShapes);
     });
-    function redo(ids) {
-      // re-record just these gestures, then tune again over everything
-      steps = steps.slice(0, si).concat(gestureSteps(ids), [{ id: 'tune', sec: 'tune', kind: 'tune', title: 'Tuning to you…' }, { id: 'report', sec: 'tune', kind: 'report', title: 'Your setup' }]);
+    function redo(ids, shapes) {
+      // re-record just these shapes / gestures, then retrain + tune again over everything
+      const more = [];
+      if (shapes && shapes.length) {
+        rec.shapes = rec.shapes.filter(x => !shapes.includes(x.y));
+        api.redoN = (api.redoN || 0) + 1;
+        more.push(...shapeSteps(shapes, 2 * api.redoN));
+      }
+      if (ids && ids.length) more.push(...gestureSteps(ids));
+      steps = steps.slice(0, si + 1).concat(more, [{ id: 'tune', sec: 'tune', kind: 'tune', title: 'Tuning to you…' }, { id: 'report', sec: 'tune', kind: 'report', title: 'Your setup' }]);
       api.steps = steps;
       next();
     }

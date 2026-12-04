@@ -168,7 +168,7 @@
     reset() {
       this.probs = null;
       for (const f of this.pinchF) f.reset();
-      this.pinched = -1; this.roll = null; this.rollRate = 0; this.trail.length = 0;
+      this.pinched = -1; this.pinchG = -1; this.pinchTG = 0; this.roll = null; this.rollRate = 0; this.trail.length = 0;
       this.imgF.reset(); this.worldF.reset(); this.depthF.reset();
       for (const f of this.curlF) f.reset();
       this.prev = null; this.vz = 0; this.vel = { x: 0, y: 0 };
@@ -252,7 +252,7 @@
           tr.lostT += dt * 1000;
           // brief dropouts (motion blur) keep the last pose so a held web
           // doesn't snap on one bad frame
-          if (tr.lostT > 180 && tr.present) {
+          if (tr.lostT > 260 && tr.present) {
             tr.present = false;
             const prev = tr.pose; tr.pose = 'none'; tr.cand = 'none'; tr.candN = 0;
             if (prev !== 'none') this.emit('pose', side, 'none', prev);
@@ -419,18 +419,22 @@
         const order = [0, 1, 2, 3].sort((a, b) => pinch[a] - pinch[b]);
         const f = order[0];
         const othersOut = [0, 1, 2, 3].filter(i => i !== f && ext[i] > 0.45).length;
-        if (tr.pinched >= 0) {
-          const g = tr.pinched;
+        // geometric pinch state (kept separately so the classifier can't erase it)
+        if (tr.pinchG === undefined) { tr.pinchG = -1; tr.pinchTG = 0; }
+        if (tr.pinchG >= 0) {
+          const g = tr.pinchG;
           const gOut = [0, 1, 2, 3].filter(i => i !== g && ext[i] > 0.4).length;
-          if (pinch[g] > 0.42 || gOut < 2) { tr.pinched = -1; tr.pinchT = 0; }
-          else tr.pinchT += dt;
+          if (pinch[g] > 0.42 || gOut < 2) { tr.pinchG = -1; tr.pinchTG = 0; }
+          else tr.pinchTG += dt;
         }
-        if (tr.pinched < 0 && pinch[f] < 0.3 && pinch[f] < 0.72 * pinch[order[1]] && othersOut >= 2) {
-          tr.pinched = f; tr.pinchT = 0;
-        }
-        if (shape !== null) {         // trained: the classifier decides which pinch
+        if (tr.pinchG < 0 && pinch[f] < 0.3 && pinch[f] < 0.72 * pinch[order[1]] && othersOut >= 2) { tr.pinchG = f; tr.pinchTG = 0; }
+        tr.pinched = tr.pinchG; tr.pinchT = tr.pinchTG;
+        if (shape !== null) {
+          // trained: the classifier names the pinch; an unmistakable geometric
+          // pinch (tips touching, other fingers out) still counts if it disagrees
           const pf = /^pinch(\d)$/.exec(shape);
-          const want = pf ? +pf[1] : -1;
+          let want = pf ? +pf[1] : -1;
+          if (want < 0 && tr.pinchG >= 0 && pinch[tr.pinchG] < 0.24 && shape !== 'fist') want = tr.pinchG;
           if (want !== tr.pinchedC) { tr.pinchedC = want; tr.pinchTC = 0; } else tr.pinchTC = (tr.pinchTC || 0) + dt;
           tr.pinched = want; tr.pinchT = tr.pinchTC;
         }

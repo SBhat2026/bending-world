@@ -13,10 +13,15 @@
 (function () {
   const GAME = window.GAME = window.GAME || {};
   const extAvg = (h) => (h.ext[0] + h.ext[1] + h.ext[2] + h.ext[3]) / 4;
-  // trained hands trust the personal classifier; untrained fall back to curl rules
-  const isOpen = (h) => h.pose === 'open' || (!h.trained && h.pose === 'other' && extAvg(h) > 0.62);
-  const isFist = (h) => h.pose === 'fist' || (!h.trained && h.pose === 'other' && extAvg(h) < 0.22 && !h.thumbOut);
-  const twoFinger = (h) => h.pose === 'two' || (!h.trained && h.ext[0] > 0.6 && h.ext[1] > 0.6 && h.ext[2] < 0.4 && h.ext[3] < 0.4);
+  // The personal classifier decides, but plain finger geometry (calibrated curl)
+  // is a safety net: a hand that is obviously a fist / open / two fingers counts
+  // even when the classifier is unsure or mislabels it (fast motion, odd angle).
+  const pinchy = (h) => /^pinch/.test(h.shape || '') || h.pose === 'pinch';
+  const isOpen = (h) => h.pose === 'open' || (extAvg(h) > (h.trained ? 0.7 : 0.62) && !pinchy(h) && h.pose !== 'two');
+  const isFist = (h) => h.pose === 'fist' || (extAvg(h) < (h.trained ? 0.28 : 0.22) && !h.thumbOut && h.pose !== 'point');
+  // punches only: a fist whose index pokes out a little still counts
+  const fistLoose = (h) => isFist(h) || (h.trained && h.pose === 'point' && h.ext[0] < 0.55 && extAvg(h) < 0.35);
+  const twoFinger = (h) => h.pose === 'two' || (h.ext[0] > 0.6 && h.ext[1] > 0.6 && h.ext[2] < 0.4 && h.ext[3] < 0.4);
   const openish = (h) => isOpen(h) || (h.pose !== 'fist' && extAvg(h) > 0.5);
   GAME.handIs = { isOpen, isFist, twoFinger, extAvg };
 
@@ -27,7 +32,7 @@
     id: 'punch', name: 'Punch', hands: 1, prio: 40, push: true, rep: 2.2,
     how: 'Fist, fast punch toward the screen',
     detect: (c, h) => {
-      if (!isFist(h) || h.vz < 2.0 * c.K || h.reach < 0.18 || c.mem[h.side].charged) return null;
+      if (!fistLoose(h) || h.vz < 2.0 * c.K || h.reach < 0.18 || c.mem[h.side].charged) return null;
       // two frames of push, no wrist twist (a twist fakes depth change → that's a Twist)
       const H = c.mem[h.side].hist, prev = H[H.length - 2];
       if (!prev || prev.vz < 1.0 * Math.min(1, c.K) || Math.abs(h.rollRate) > 3 || Math.abs(h.rollRaw) > 3.5) return null;
@@ -38,17 +43,18 @@
   add({
     id: 'twin', name: 'Double punch', hands: 2, prio: 80, push: true, rep: 2.2,
     how: 'Both fists punch together',
-    detect: (c) => isFist(c.L) && isFist(c.R) && c.L.vz > 1.6 * c.K && c.R.vz > 1.6 * c.K && c.L.reach > 0.12 && c.R.reach > 0.12 ? {} : null,
+    detect: (c) => fistLoose(c.L) && fistLoose(c.R) && c.L.vz > 1.6 * c.K && c.R.vz > 1.6 * c.K && c.L.reach > 0.12 && c.R.reach > 0.12 ? {} : null,
   });
 
   add({
     id: 'charge', name: 'Charge & punch', hands: 1, prio: 70, push: true, rep: 3.4,
-    how: 'Fist pulled back to your chest, hold ~1 s (it glows), then punch',
+    how: 'Fist pulled back to your chest, hold ~1.5 s (it glows), then punch',
     track(c, h, mem, dt) {
       if (!h) { mem.chargeT = 0; mem.charged = false; return; }
       if (isFist(h) && h.reach < 0.12 && h.speed < 0.7 && Math.abs(h.vz) < 0.8) mem.chargeT = (mem.chargeT || 0) + dt;
       else if (!isFist(h)) { mem.chargeT = 0; if (mem.charged) mem.lostT = (mem.lostT || 0) + dt; }
-      if (mem.chargeT > 0.85) { mem.charged = true; mem.lostT = 0; }
+      // a deliberate hold: people often make a fist and wait a beat before a plain punch
+      if (mem.chargeT > 1.35) { mem.charged = true; mem.lostT = 0; }
       if (mem.lostT > 0.35) { mem.charged = false; mem.lostT = 0; }
     },
     detect: (c, h) => c.mem[h.side].charged && isFist(h) && h.vz > 1.5 * c.K ? {} : null,
@@ -57,8 +63,15 @@
   add({
     id: 'swipe', name: 'Swipe', hands: 1, prio: 30, rep: 2.2,
     how: 'Open palm, fast sideways wave',
-    detect: (c, h) => isOpen(h) && Math.abs(h.vel.x) > 3.0 * c.K && Math.abs(h.vel.x) > 1.6 * Math.abs(h.vel.y) &&
-      h.palmDir !== 'down' && h.palmDir !== 'up' && h.vz < 1.5 ? { dirX: h.vel.x < 0 ? 1 : -1 } : null,
+    track(c, h, mem) { if (h) { mem.swVx = h.vel.x; mem.swSeen = c.t; mem.swOpen = isOpen(h); } },
+    detect: (c, h) => {
+      if (!(isOpen(h) && Math.abs(h.vel.x) > 3.0 * c.K && Math.abs(h.vel.x) > 1.6 * Math.abs(h.vel.y) &&
+        h.palmDir !== 'down' && h.palmDir !== 'up' && h.vz < 1.5)) return null;
+      // the other hand sweeping the opposite way just now = a Spread (even if it blinked out of tracking)
+      const om = c.mem[h.side === 'L' ? 'R' : 'L'];
+      if (om && om.swSeen && c.t - om.swSeen < 0.35 && om.swOpen && Math.sign(om.swVx) === -Math.sign(h.vel.x) && Math.abs(om.swVx) > 1.5 * c.K) return null;
+      return { dirX: h.vel.x < 0 ? 1 : -1 };
+    },
   });
 
   add({

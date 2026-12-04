@@ -29,16 +29,21 @@
     const cases = GAME._gestureCases;
     const fake = { status: 'running', video: null, deviceId: 'sim', procMs: 0, start: async () => true };
     let result = null;
-    const T = GAME.runTraining({ engine: g.engine, tracker: fake, sections: opts.sections,
+    // attach: keep driving a trainer that is already open (e.g. after pressing "Redo")
+    const T = opts.attach || GAME.runTraining({ engine: g.engine, tracker: fake, sections: opts.sections,
       onDone: (c) => { result = c; }, onCancel: () => { result = false; } });
     await new Promise(r => setTimeout(r, 0));
     let s = G.simDefaults(); s.noise = opts.noise ?? 0.0012;
     let t = (g._simT || 1000) + 1000, n = 0, lastId = null, rnd = 1;
     const rand = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
-    let gStart = null, idleTgt = null;
+    let gStart = null, idleTgt = null, react = 0, prevShape = 'relaxed', drop = { L: 0, R: 0 };
+    const H = opts.human;     // realistic person: slow starts, sloppy transitions, tracking dropouts
     while (GAME.trainer === T && n < 60000) {
       const st = T.step; if (!st) break;
-      if (st.id !== lastId) { lastId = st.id; s = G.simDefaults(); s.noise = opts.noise ?? 0.0012; gStart = null; }
+      if (st.id !== lastId) {
+        if (lastId && /^shape-/.test(lastId)) prevShape = lastId.split('-')[1];
+        lastId = st.id; s = G.simDefaults(); s.noise = opts.noise ?? 0.0012; gStart = null;
+      }
       const k = n * 0.033;
       // ---- script the player for this step ----
       switch (st.kind) {
@@ -58,7 +63,12 @@
           break;
         }
         case 'shape': {
-          const pose = st.cls;
+          let pose = st.cls;
+          if (opts.swap && opts.swap[pose] && !(opts.swapOnce && st.passId > 1)) pose = opts.swap[pose];   // a person doing the wrong shape
+          // a person needs ~0.8 s to change shape; pinches are sometimes loose
+          if (H && T.S.t < 0.8) pose = prevShape;
+          else if (H && /^pinch/.test(pose) && rand() < 0.12) pose = 'relaxed';
+          else if (H && pose === 'fist' && rand() < 0.08) pose = 'point';
           const v = (a, f) => a * Math.sin(k * f + st.pass);
           s.R = { pose, x: 0.2 + v(0.08, 1.3), y: -0.15 + v(0.08, 0.9), f: 0.2 + v(0.08, 0.7), tilt: 0.5 + v(0.6, 1.1), yaw: v(0.6, 0.8), roll: v(0.5, 1.7) };
           s.L = { pose, x: -0.2 + v(0.08, 1.1), y: -0.15 + v(0.08, 1.3), f: 0.2 + v(0.08, 0.9), tilt: 0.5 + v(0.6, 0.9), yaw: v(0.6, 1.2), roll: v(0.5, 1.3) };
@@ -69,8 +79,8 @@
           const ph = T.S.phase;
           if (ph === 'go') {
             // like a person: from rest, get into the start pose, then do the move
-            if (gStart === null) gStart = n;
-            const i = n - gStart - 6;
+            if (gStart === null) { gStart = n; react = H ? Math.round(9 + rand() * 18) : 0; }   // 0.3–0.9 s reaction
+            const i = n - gStart - 6 - react;
             if (i < 0) {
               // ease from rest into the start pose over 6 frames (people don't teleport)
               const from = { R: s.R, L: s.L }, tgt = G.simDefaults(); (c.pre || c.run)(tgt, 0);
@@ -103,13 +113,22 @@
           const out = { shapes: T.shapeResult && { acc: T.shapeResult.acc, n: T.shapeResult.n }, gazeErr: T.work.gazeErr,
             face: T.work.face, report: T.work.gestures && T.work.gestures.report, sens: T.work.gestures && T.work.gestures.sens,
             frames: T.rec.frames.length, weak: T.weak, steps: n };
+          g._simT = t;
           if (opts.keepOpen) return Object.assign(out, { trainer: T });
           T.close(true);
           return out;
         }
       }
       t += 33; n++;
-      g.engine.process(G.simFrame(s, t));
+      if (H && st.kind === 'gesture' && T.S.phase === 'go') {
+        // MediaPipe loses fast hands now and then: bursts of 2–5 missing frames
+        const f = Object.assign({}, s);
+        for (const sd of ['L', 'R']) {
+          if (drop[sd] > 0) { drop[sd]--; f[sd] = null; }
+          else if (rand() < 0.035) drop[sd] = 1 + Math.floor(rand() * 4);
+        }
+        g.engine.process(G.simFrame(f, t));
+      } else g.engine.process(G.simFrame(s, t));
     }
     g._simT = t;
     return { result, n };

@@ -52,7 +52,8 @@ class Tracker {
       this.hand = await HandLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: MODELS.hand, delegate },
         runningMode: 'VIDEO', numHands: 2,
-        minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+        // lower presence/tracking bars keep fast-moving hands tracked (fewer dropouts mid-move)
+        minHandDetectionConfidence: 0.45, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35,
       });
       this.pose = await PoseLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: MODELS.pose, delegate },
