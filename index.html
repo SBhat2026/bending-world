@@ -48,6 +48,8 @@
   #leanBar b{position:absolute;left:0;right:0;bottom:50%;height:0;background:#8fe3a0}
   #leanBar b.back{bottom:auto;top:50%;background:#ffb39a}
   #reticle.lock::before{border-color:#ffe08a;inset:4px}
+  #reticle.weak::before{border-style:dashed;border-color:rgba(255,210,140,.85)}
+  #reticle.lost{opacity:.35}#reticle.lost::before{border-color:#9aa3ad}
   /* ---- training ---- */
   .trn{position:fixed;inset:0;z-index:80;background:radial-gradient(ellipse at 50% 40%,#203a52,#0d1620 75%);color:#f3f6fa;font:16px/1.5 system-ui,-apple-system,sans-serif}
   .trn-top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:center;padding:12px 18px}
@@ -169,6 +171,7 @@
 <script src="src/headctl.js"></script>
 <script src="src/train.js"></script>
 <script src="src/ui.js"></script>
+<script src="src/aim.js"></script>
 <script src="src/main.js"></script>
 <script type="module" src="src/gesture/tracker.mjs"></script>
 </body>

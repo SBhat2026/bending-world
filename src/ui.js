@@ -59,10 +59,13 @@
       $('fuelBox').style.opacity = P.onGround ? 0 : 1;
     }
     stats(text) { $('stats').textContent = text; }
-    reticle(x, y, on, lock) {
+    // state: 'ok' | 'weak' | 'lost' (hand ray) or 'centre' (keyboard)
+    reticle(x, y, on, lock, state) {
       const r = $('reticle');
       r.style.display = on ? 'block' : 'none';
       r.classList.toggle('lock', !!lock);
+      r.classList.toggle('weak', state === 'weak');
+      r.classList.toggle('lost', state === 'lost');
       if (on) r.style.transform = `translate(${x - 14}px, ${y - 14}px)`;
     }
     // head gauge: dot = head turn/tilt vs the turn dead zone; bar = lean in/out

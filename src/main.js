@@ -219,19 +219,49 @@
       },
     };
 
-    // ---------- aiming: fixed centre reticle ----------
-    g.aim = { x: 0.5, y: 0.5, dir: new V3(0, 0, -1), point: new V3(), entity: null, enemy: null };
-    const _ndc = new V3();
-    function updateAim() {
+    // ---------- aiming: 3D hand ray (camera on) / centre reticle (keyboard) ----------
+    // The right hand's shoulder→wrist→palm ray picks the point; A.dir then runs
+    // from the eye to that point so camera-origin moves land on it too.
+    g.aim = { x: 0.5, y: 0.5, dir: new V3(0, 0, -1), point: new V3(), entity: null, enemy: null, state: 'centre' };
+    const handRay = new GAME.HandRay();
+    g.handRay = handRay;
+    const _ndc = new V3(), _ro = new V3(), _rd = new V3(), _proj = new V3();
+    const aimHist = [];
+    function updateAim(dt) {
       const A = g.aim;
-      const tx = 0.5, ty = 0.5;
-      A.x = tx; A.y = ty;
-      _ndc.set(tx * 2 - 1, -(ty * 2 - 1), 0.5).unproject(camera);
-      A.dir.copy(_ndc).sub(camera.position).normalize();
       A.enemy = null; A.entity = null; A.normal = null;
-      const hit = g.phys.ray(camera.position, A.dir, 90, g.player.collider);
+      if (g.active && !GAME.trainer) {
+        const h = g.engine.state ? g.engine.state.hands.R : null;
+        const r = handRay.update(h, dt || 1 / 60, g.engine.fps);
+        camera.updateMatrixWorld();
+        _ro.fromArray(r.origin).applyMatrix4(camera.matrixWorld);
+        _rd.fromArray(r.dir).applyQuaternion(camera.quaternion).normalize();
+        A.state = r.state;
+      } else {
+        _ndc.set(0, 0, 0.5).unproject(camera);
+        _ro.copy(camera.position); _rd.copy(_ndc).sub(camera.position).normalize();
+        A.state = 'centre';
+      }
+      const hit = g.phys.ray(_ro, _rd, 90, g.player.collider);
       if (hit) { A.point.copy(hit.point); A.entity = hit.entity && !hit.entity.ground ? hit.entity : null; A.normal = hit.normal; }
-      else A.point.copy(camera.position).addScaledVector(A.dir, 90);
+      else A.point.copy(_ro).addScaledVector(_rd, 90);
+      A.dir.copy(A.point).sub(camera.position).normalize();
+      _proj.copy(A.point).project(camera);
+      A.x = Math.max(0.02, Math.min(0.98, _proj.x * 0.5 + 0.5));
+      A.y = Math.max(0.02, Math.min(0.98, 0.5 - _proj.y * 0.5));
+      // history for freezing the aim at gesture onset
+      const now = g.time;
+      aimHist.push({ t: now, x: A.x, y: A.y, dir: A.dir.clone(), point: A.point.clone(), entity: A.entity, normal: A.normal });
+      while (aimHist.length && now - aimHist[0].t > 0.5) aimHist.shift();
+    }
+    // the aim as it was ~150 ms ago: a punch or flick drags the hand (and the
+    // ray) while it's being recognised, so casts use where you were aiming
+    // when the motion started
+    const FREEZE_S = 0.15;
+    function onsetAim() {
+      const now = g.time;
+      for (let i = aimHist.length - 1; i >= 0; i--) if (now - aimHist[i].t >= FREEZE_S) return aimHist[i];
+      return aimHist[0] || null;
     }
     g.updateAim = updateAim;
     g.handPos = (side) => {
@@ -325,6 +355,9 @@
       g.phys.maxAwake = Q.level === 2 ? 150 : Q.level === 1 ? 110 : 70;
     }
 
+    // manual frame step for tests (the preview pane throttles rAF when hidden)
+    g.debugStep = (dt) => step(dt || 1 / 30);
+
     // ---------- the frame ----------
     const _sun = new V3();
     let statT = 0, fpsN = 0, fps = 0, fpsT = 0;
@@ -335,11 +368,15 @@
       g.grass.update(dt, P.pos);
       if (!GAME.trainer && $('intro').style.display === 'none') P.update(dt);
       P.applyCamera(camera, g.fx.shake);
-      updateAim();
+      updateAim(dt);
       g.rig.sync(camera);
       g.rig.update(g.active ? { hands: { R: g.engine.state?.hands.R } } : null, dt);
-      // moves
-      for (const ev of g.moves.drain()) {
+      // moves (cast with the aim frozen at gesture onset, then restore it)
+      const evs = g.moves.drain();
+      const A = g.aim, live = evs.length && g.active ? onsetAim() : null;
+      const keep = live ? { x: A.x, y: A.y, dir: A.dir.clone(), point: A.point.clone(), entity: A.entity, normal: A.normal } : null;
+      if (live) { A.x = live.x; A.y = live.y; A.dir.copy(live.dir); A.point.copy(live.point); A.entity = live.entity; A.normal = live.normal; }
+      for (const ev of evs) {
         try {
           if (ev.hold) { if (ev.move.start) ev.move.start(g, ev); }
           else if (ev.move.cast) ev.move.cast(g, ev);
@@ -350,6 +387,7 @@
         if (!['jab'].includes(ev.id)) g.popup(ev.move.name.toUpperCase());
         if (G.telemetryEvent) G.telemetryEvent('move', { id: ev.id, side: ev.side || 'both', forced: !!ev.forced });
       }
+      if (keep) { A.x = keep.x; A.y = keep.y; A.dir.copy(keep.dir); A.point.copy(keep.point); A.entity = keep.entity; A.normal = keep.normal; }
       g.moves.tickHolds(g, dt);
       if (g.moves.element.ambient) g.moves.element.ambient(g, g.moves, dt);
       g.combat.update(dt);
@@ -390,7 +428,7 @@
       post.render(scene, camera, { t: 0.15, n: 0, _sunDir: SUN_DIR, sun });
       g.rig.render(renderer);
       // reticle
-      g.ui.reticle(g.aim.x * innerWidth, g.aim.y * innerHeight, !GAME.trainer, !!(g.aim.enemy || g.aim.entity));
+      g.ui.reticle(g.aim.x * innerWidth, g.aim.y * innerHeight, !GAME.trainer, !!(g.aim.enemy || g.aim.entity), g.aim.state);
       g.ui.update(dt);
       g.ui.ring(g.moves.ring, GAME.Elements.list);
       if (g.active) g.hud.draw(g.engine.state, `${g.engine.fps ? g.engine.fps.toFixed(0) : '–'} tracking fps · ${g.source && g.source.procMs ? g.source.procMs.toFixed(0) : '–'} ms`);
